@@ -75,6 +75,22 @@ export const MARGE_FIN = 3
  * d'un film de 1 h 37, l'ecran passait a « termine » sans erreur ni reprise.
  * Sans duree connue, on ne sait rien dire : ce n'est pas une coupure.
  */
+/**
+ * Une fin qui ne tient pas debout n'est pas une fin (09/12 : un episode marque vu, son fichier
+ * prepare efface, apres une coupure a 31 min sur 45) :
+ * - position au-dela de la duree de plus d'une marge : le calcul est faux, rien a conclure ;
+ * - flux fabrique par le serveur (deplacement par `?t=`) qui n'a rien lu localement alors
+ *   qu'il demarrait loin de la fin : le flux a casse, il n'a pas atteint la fin.
+ */
+export function finIncoherente(position: number, duree: number, decalage: number, brute: number, fabrique: boolean): boolean {
+  if (!Number.isFinite(duree) || duree <= 0) return false
+  if (Number.isFinite(position) && position > duree + MARGE_INCOHERENCE) return true
+  return fabrique && brute < 1 && decalage < duree - MARGE_FIN
+}
+
+/** Ecart au-dela duquel une position plus grande que la duree est une erreur de calcul. */
+export const MARGE_INCOHERENCE = 30
+
 export function finPrematuree(position: number, duree: number): boolean {
   if (!Number.isFinite(duree) || duree <= 0) return false
   if (!Number.isFinite(position)) return false

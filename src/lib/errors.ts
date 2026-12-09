@@ -223,6 +223,15 @@ export function erreurDeStatut(statut: number, infos: InfosStatut = {}): ErreurL
         'Essayer une autre chaîne qui diffuse le même programme, ou un autre programme.',
         detail,
       )
+    // Le fournisseur repond une page d'erreur au lieu du fichier (MobLand S01E08, 09/12) :
+    // ni un format illisible ni une panne de mytv ; souvent passager.
+    case statut === 502 && infos.code === 'contenu_indisponible':
+      return new ErreurLecteur(
+        'donnees',
+        'Le fournisseur ne sert pas ce contenu pour l’instant.',
+        'Réessayer plus tard, ou choisir une autre version (langue) de ce titre.',
+        detail,
+      )
     case statut === 404 && estContexteDirect(infos.contexte):
       return new ErreurLecteur('relais', MESSAGE_FLUX_ILLISIBLE, ACTION_FLUX_ILLISIBLE, detail)
     case statut === 404:

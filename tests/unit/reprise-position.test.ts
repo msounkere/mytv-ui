@@ -37,6 +37,29 @@ test('sans duree connue, un ended n est jamais une coupure', () => {
   assert.equal(finPrematuree(NaN, 5000), false)
 })
 
+// --- Fin incoherente (09/12 : MobLand S01E08 marque vu apres une coupure a 31 min sur 45) ---
+import { finIncoherente, MARGE_INCOHERENCE } from '../../src/lib/politique-reprise'
+
+test('une position au-dela de la duree n est pas une fin : calcul faux', () => {
+  const d = 45 * 60
+  assert.equal(finIncoherente(d + MARGE_INCOHERENCE + 1, d, 1884, 1884, true), true)
+  assert.equal(finIncoherente(d, d, 1884, d - 1884, true), false)
+})
+
+test('un flux fabrique relance au milieu qui s arrete sans rien lire n a pas atteint la fin', () => {
+  const d = 45 * 60
+  assert.equal(finIncoherente(1884, d, 1884, 0, true), true)
+  assert.equal(finIncoherente(1884, d, 1884, 0.5, true), true)
+  // Un fichier relaye tel quel (pas de ?t=) : la regle ne s applique pas.
+  assert.equal(finIncoherente(1884, d, 0, 0, false), false)
+  // Relance tout pres de la fin : une fin reelle reste possible.
+  assert.equal(finIncoherente(d - 1, d, d - 1, 0, true), false)
+})
+
+test('sans duree connue, finIncoherente ne conclut rien', () => {
+  assert.equal(finIncoherente(5000, 0, 0, 0, true), false)
+})
+
 // --- Depart de lecture et dialogue « Reprendre / Recommencer » ---
 const SEUIL = 60
 

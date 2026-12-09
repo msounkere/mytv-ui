@@ -79,3 +79,9 @@ test('panneau Programmes : la chaine d’un replay, les jours, le statut de chaq
   assert.equal(statutProgramme(p(t - 2 * h, t - h), t), 'passe')
   assert.equal(statutProgramme(p(t + h, t + 2 * h), t), 'a-venir')
 })
+
+test('page d erreur du fournisseur : message dedie, pas « format non lisible »', () => {
+  const e = erreurDeStatut(502, { code: 'contenu_indisponible' })
+  assert.equal(e.couche, 'donnees')
+  assert.match(e.message, /ne sert pas ce contenu/)
+})

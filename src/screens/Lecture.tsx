@@ -61,7 +61,7 @@ import { brancherClavier } from './lecture/clavier'
 import { heure } from './lecture/format'
 import { creerPistes } from './lecture/pistes'
 import { creerReprisePanne } from './lecture/reconnexion'
-import { departDeLecture, finPrematuree, pointDeReprise } from '../lib/politique-reprise'
+import { departDeLecture, finIncoherente, finPrematuree, pointDeReprise } from '../lib/politique-reprise'
 import { urlMasquee } from './lecture/sources'
 import { creerZapping } from './lecture/zapping'
 import { creerVariantesLecteur } from './lecture/variantes'
@@ -325,6 +325,10 @@ export default function Lecture(props: {
 
   // Le contenu a deja donne des images : une place prise est alors une coupure.
   let imagesVues = false
+  // La lecture de CE contenu a vraiment avance (currentTime > 0) : sans cela, aucune position
+  // n'est notee. Des essais rates (fournisseur en refus) ecrivaient 0 par-dessus la reprise
+  // atteinte (MobLand S01E08, 09/12 : 31 min perdues).
+  let aAvance = false
 
   const pistes = creerPistes(() => video)
 
@@ -553,6 +557,7 @@ export default function Lecture(props: {
       panne.remettreAZero()
       panne.arreter()
       imagesVues = false
+      aAvance = false
       calques.nouveauContenu(entree.type === 'live')
       etatTentatives = AUCUNE_TENTATIVE
       forcage = null
@@ -697,6 +702,7 @@ export default function Lecture(props: {
     }
     const auTemps = () => {
       poserPositionBrute(video.currentTime)
+      if (video.readyState > 0 && video.currentTime > 0) aAvance = true
       // Le point atteint suit la LECTURE (US-45 CA8, B3) : changer de qualite
       // rouvre au point ou l'on en est, plus au dernier saut demande. Pas apres
       // un detachement (`load()` remet le media a zero et le signale) : la
@@ -727,7 +733,12 @@ export default function Lecture(props: {
     // la fin du film. C'est une coupure : la reprise rouvre au point atteint (`?t=`).
     const alaFin = () => {
       if (direct()) return
-      if (finPrematuree(position(), duree())) {
+      // Releve de chaque fin : une coupure prise pour la fin marquait l'episode vu et
+      // effacait son fichier prepare en pleine lecture (09/12) ; la cause exacte se lira ici.
+      const d = duree()
+      const brute = positionBrute()
+      noter('vod:fin', { position: Math.round(position()), duree: Math.round(d), decalage: Math.round(decalage()), brute: Math.round(brute) })
+      if (finIncoherente(position(), d, decalage(), brute, deplacementParService(plan())) || finPrematuree(position(), d)) {
         noter('vod:fin-prematuree', { position: Math.round(position()), duree: Math.round(duree()) })
         traiterErreur(new ErreurLecteur(
           'reseau', 'Le flux s’est interrompu avant la fin du film.',
@@ -808,6 +819,8 @@ export default function Lecture(props: {
     const noter = (immediat: boolean) => {
       // Tenu pour vu (fin, ou enchainement) : la fin notee ne doit pas etre reculee.
       if (cleTerminee === cle) return
+      // Rien n'a encore ete lu de ce contenu (essais rates) : ne pas ecraser la reprise.
+      if (!aAvance) return
       // Le décalage du dernier `?t=` est compris dans `position()` : sans lui,
       // reprendre un film déplacé le ramènerait au début.
       const d = duree()
