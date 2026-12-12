@@ -63,7 +63,16 @@ export function creerDiffusion(video: HTMLVideoElement): Diffusion {
     for (const cb of ecouteurs) cb(e)
   }
 
-  if (remote) {
+  // Safari (iOS surtout) a les deux API, mais refuse watchAvailability sur iPhone
+  // (NotSupportedError : pas de surveillance continue des appareils) : la Remote Playback
+  // API y annoncerait « aucun appareil » quelle que soit la TV allumee. AirPlay d'abord,
+  // donc : le selecteur natif d'Apple liste lui-meme les appareils du reseau.
+  if (airplay.webkitShowPlaybackTargetPicker) {
+    poser('prete')
+    const cb = () => poser(airplay.webkitCurrentPlaybackTargetIsWireless ? 'diffusion' : 'prete')
+    video.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', cb)
+    nettoyages.push(() => video.removeEventListener('webkitcurrentplaybacktargetiswirelesschanged', cb))
+  } else if (remote) {
     remote.watchAvailability((dispo) => poser(dispo ? 'prete' : 'indisponible')).catch(() => {})
     const surEvenement: Array<[string, () => void]> = [
       ['connecting', () => poser('connexion')],
@@ -74,11 +83,6 @@ export function creerDiffusion(video: HTMLVideoElement): Diffusion {
       remote.addEventListener(nom, cb)
       nettoyages.push(() => remote.removeEventListener(nom, cb))
     }
-  } else if (airplay.webkitShowPlaybackTargetPicker) {
-    poser('prete')
-    const cb = () => poser(airplay.webkitCurrentPlaybackTargetIsWireless ? 'diffusion' : 'prete')
-    video.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', cb)
-    nettoyages.push(() => video.removeEventListener('webkitcurrentplaybacktargetiswirelesschanged', cb))
   }
 
   return {
@@ -86,13 +90,12 @@ export function creerDiffusion(video: HTMLVideoElement): Diffusion {
     disponible: () => etat !== 'indisponible',
     etat: () => etat,
     async choisir() {
-      if (remote) await remote.prompt()
-      else airplay.webkitShowPlaybackTargetPicker?.()
+      if (airplay.webkitShowPlaybackTargetPicker) airplay.webkitShowPlaybackTargetPicker()
+      else if (remote) await remote.prompt()
     },
     async arreter() {
-      if (remote) {
-        if (remote.state !== 'disconnected') await remote.prompt()
-      } else airplay.webkitShowPlaybackTargetPicker?.()
+      if (airplay.webkitShowPlaybackTargetPicker) airplay.webkitShowPlaybackTargetPicker()
+      else if (remote && remote.state !== 'disconnected') await remote.prompt()
     },
     vider() {
       if (remote) void remote.cancelWatchAvailability().catch(() => {})
@@ -316,7 +319,9 @@ export async function preparerDiffusion(
     // `preload="none"` — mesure : playlist et segments charges localement.
     video.src = url
   }
-  if (!remote) return true
+  // AirPlay (Safari) : pas d'attente, le selecteur d'Apple cherche lui-meme les appareils
+  // (et watchAvailability est refuse sur iPhone).
+  if (!remote || airplay.webkitShowPlaybackTargetPicker) return true
 
   // La disponibilite est annoncee de maniere asynchrone, et la surveillance
   // installee a l'ouverture du lecteur l'a evaluee quand la source etait encore

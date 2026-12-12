@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { planVod, urlHlsVod, urlSourceVod } from '../../src/lib/flux'
 import { capacitesHlsNatif } from '../../src/lib/capacites'
 import { lecteurApple } from '../../src/lib/lecteur'
-import { lectureADiffuser, lienValide } from '../../src/lib/cast'
+import { creerDiffusion, lectureADiffuser, lienValide, preparerDiffusion } from '../../src/lib/cast'
 
 const reponse = (statut: number, entetes: Record<string, string> = {}) =>
   new Response(null, { status: statut, headers: entetes })
@@ -73,4 +73,44 @@ test('AirPlay : un film fabrique est diffuse en HLS, le reste inchange', () => {
   assert.equal(lectureADiffuser('/api/v1/live/845410.m3u8', { airplay: true, fichierTelQuel: false }), '/api/v1/live/845410.m3u8')
   assert.ok(lienValide('/api/v1/cast/abc_1-2/vod/iptva:1.mkv/hls/index.m3u8?cap=hevc,eac3,ac3&t=258'))
   assert.ok(!lienValide('/api/v1/cast/abc/vod/iptva:1.mkv/hls/seg00000.m4s'))
+})
+
+// Safari sur iPhone a la Remote Playback API, mais watchAvailability y est refuse
+// (NotSupportedError) : l'interface concluait « aucun appareil » sans ouvrir le selecteur.
+function videoSafariIphone() {
+  const appels = { selecteur: 0, prompt: 0 }
+  const attributs: Record<string, string> = {}
+  const v = {
+    preload: 'auto',
+    set src(u: string) { attributs.src = u },
+    getAttribute: (n: string) => attributs[n] ?? null,
+    removeAttribute: (n: string) => { delete attributs[n] },
+    load() {},
+    addEventListener() {},
+    removeEventListener() {},
+    webkitShowPlaybackTargetPicker: () => { appels.selecteur++ },
+    webkitCurrentPlaybackTargetIsWireless: false,
+    remote: {
+      state: 'disconnected',
+      watchAvailability: () => Promise.reject(new DOMException('non', 'NotSupportedError')),
+      cancelWatchAvailability: () => Promise.resolve(),
+      prompt: async () => { appels.prompt++ },
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  }
+  return { video: v as unknown as HTMLVideoElement, appels, attributs }
+}
+
+test('AirPlay sur iPhone : le selecteur Apple s ouvre sans attendre une disponibilite refusee', async () => {
+  const { video, appels, attributs } = videoSafariIphone()
+  const d = creerDiffusion(video)
+  assert.equal(d.supportee(), true)
+  assert.equal(d.disponible(), true)
+  assert.equal(await preparerDiffusion(video, '/api/v1/cast/j/vod/iptva:1/hls/index.m3u8', 50), true)
+  assert.equal(attributs.src, '/api/v1/cast/j/vod/iptva:1/hls/index.m3u8')
+  assert.equal(video.preload, 'none')
+  await d.choisir()
+  assert.deepEqual(appels, { selecteur: 1, prompt: 0 })
+  d.detacher()
 })
