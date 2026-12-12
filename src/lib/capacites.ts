@@ -173,3 +173,31 @@ export function urlAvecCapacites(url: string, c: Capacites): string {
   p.push('cap=' + formaterCapacites(c))
   return `${chemin}?${p.join('&')}`
 }
+
+/** Ce que `canPlayType` d'un element video sait dire (injectable pour les tests). */
+export interface LecteurNatif {
+  canPlayType(type: string): string
+}
+
+/**
+ * Capacites d'un lecteur HLS NATIF (Safari, iOS, et par lui le recepteur AirPlay), pour la
+ * lecture HLS d'un film (segments fMP4). Sur iPhone, `MediaSource` n'existe pas : la detection
+ * generale n'y annonce rien, et un AC3 ou un HEVC que l'appareil decode etaient convertis ou
+ * refuses. Ici seule la reponse franche (`probably`) compte, comme pour le HLS lui-meme.
+ * Reserve au film en HLS : le direct reste en MPEG-TS, ou Apple n'admet pas le HEVC.
+ */
+export function capacitesHlsNatif(video: LecteurNatif, base: Capacites, sansHevc = false): Capacites {
+  const franc = (t: string) => {
+    try {
+      return video.canPlayType(t) === 'probably'
+    } catch {
+      return false
+    }
+  }
+  const c = new Set<Capacite>(base)
+  if (!sansHevc && !hevcDefaillant() && franc('video/mp4; codecs="hvc1.1.6.L93.B0"')) c.add('hevc')
+  if (franc(EAC3)) c.add('eac3')
+  if (franc(AC3)) c.add('ac3')
+  if (sansHevc) c.delete('hevc')
+  return VALIDES.filter((x): x is Capacite => c.has(x as Capacite))
+}

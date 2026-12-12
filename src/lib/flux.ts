@@ -36,6 +36,14 @@ export interface Plan {
   viaService: boolean
   /** Duree totale annoncee par le serveur, quand il la donne. */
   dureeSecondes?: number
+  /**
+   * Film fabrique servi en HLS (`/vod/{id}/hls/index.m3u8`) : Safari, iOS et AirPlay
+   * n'ouvrent un MP4 progressif que s'il repond aux plages d'octets, ce qu'un flux
+   * fabrique ne peut pas faire. Le deplacement passe toujours par `?t=`.
+   */
+  hls?: boolean
+  /** Capacites annoncees a la playlist HLS (celles du lecteur Apple), reprises a chaque deplacement. */
+  capacitesHls?: Capacites
 }
 
 /** Libelle complet, pour le panneau d'informations. */
@@ -77,6 +85,23 @@ export function urlVod(lecture: string, decalage = 0): string {
   return `${chemin}?${p.toString()}`
 }
 
+/**
+ * Playlist HLS d'un film fabrique : `/api/v1/vod/<id>/hls/index.m3u8`, memes parametres
+ * (`cap`, `qualite`) et `?t=` comme `urlVod`. `capacites` remplace `cap` : un lecteur HLS
+ * d'Apple lit en fMP4 ce que le navigateur ne lit pas en progressif (HEVC, AC3, EAC3).
+ */
+export function urlHlsVod(lecture: string, decalage = 0, capacites?: Capacites): string {
+  const [chemin = '', requete = ''] = lecture.split('?', 2)
+  const base = `${chemin.replace(/\/+$/, '')}/hls/index.m3u8${requete ? `?${requete}` : ''}`
+  return urlVod(capacites ? urlAvecCapacites(base, capacites) : base, decalage)
+}
+
+/** Adresse a donner au lecteur pour un film deplace a `decalage` secondes. */
+export function urlSourceVod(plan: Pick<Plan, 'lecture' | 'viaService' | 'hls' | 'capacitesHls'>, decalage = 0): string {
+  if (!plan.viaService) return plan.lecture
+  return plan.hls ? urlHlsVod(plan.lecture, decalage, plan.capacitesHls) : urlVod(plan.lecture, decalage)
+}
+
 // --- Lecture des en-tetes -------------------------------------------------
 
 interface LecteurEnTetes {
@@ -108,6 +133,11 @@ export interface OptionsPlan {
   /** Capacites du navigateur, annoncees par `?cap=`. */
   capacites?: Capacites
   signal?: AbortSignal
+  /**
+   * Capacites du lecteur HLS natif (Safari, iOS) quand il y en a un : un film que le serveur
+   * fabrique est alors lu en HLS, et un HEVC refuse en progressif l'est s'il les annonce.
+   */
+  capacitesHls?: Capacites
   /** Injectable pour les tests. */
   fetchImpl?: typeof fetch
 }
@@ -143,6 +173,13 @@ export async function planVod(opts: OptionsPlan): Promise<Plan> {
     if (e instanceof DOMException && e.name === 'AbortError') throw e
     throw new ErreurLecteur('reseau', 'Le serveur est injoignable.', 'Réessayer ; vérifier la liaison réseau.', String(e))
   }
+  const hls = opts.capacitesHls !== undefined
+  if (!r.ok && hls && r.status === 415 && r.headers.get('X-Mytv-Erreur') === 'format_hevc_non_lisible' && opts.capacitesHls!.includes('hevc')) {
+    // HEVC : illisible en MP4 progressif dans un navigateur, lisible en HLS fMP4 par un lecteur
+    // Apple qui l'annonce. La playlist dira elle-meme si le serveur le sert.
+    return { genre: 'vod', lecture, url: urlHlsVod(lecture, decalage, opts.capacitesHls), mode: 'remux', viaService: true, hls: true,
+      capacitesHls: opts.capacitesHls }
+  }
   if (!r.ok) {
     signalerSiNonAuthentifie(r.status)
     // Pas de corps sur un HEAD : le code d'erreur est lu dans l'en-tete du serveur.
@@ -160,10 +197,11 @@ export async function planVod(opts: OptionsPlan): Promise<Plan> {
     lecture,
     // `?t=` n'a de sens que pour un MP4 fabrique : un fichier servi tel quel se
     // deplace par Range, que le navigateur gere.
-    url: viaService ? urlVod(lecture, decalage) : lecture,
+    url: urlSourceVod({ lecture, viaService, hls: viaService && hls, capacitesHls: opts.capacitesHls }, decalage),
     mode,
     viaService,
     dureeSecondes,
+    ...(viaService && hls ? { hls: true, capacitesHls: opts.capacitesHls } : {}),
   }
 }
 

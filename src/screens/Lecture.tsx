@@ -26,15 +26,15 @@ import type { SaisonApi } from '../lib/api'
 import { estBureau, estMobile } from '../lib/gabarit'
 import { ecran, ouvrirDetails, ouvrirFiche, poserEcran, revenirAuLecteur } from '../etat'
 import { db } from '../lib/db'
-import { attacher, hlsNatif, type Attache } from '../lib/lecteur'
-import { planDirect, planVod, urlVod, deplacementParService, bornerPosition, BADGE_MODE, type Plan } from '../lib/flux'
+import { attacher, hlsNatif, lecteurApple, type Attache } from '../lib/lecteur'
+import { planDirect, planVod, urlSourceVod, deplacementParService, bornerPosition, BADGE_MODE, type Plan } from '../lib/flux'
 import { chaineDeReplay, entreeReplay, positionReplay } from '../lib/replay'
 import { estIdentifiantReplay } from '../lib/identifiants'
 import { lectureDe, chaineDeLecture } from '../lib/source-lecture'
 import { annulerFinDifferee } from '../lib/bail'
 import { ErreurLecteur, enCoupure } from '../lib/errors'
 import { noter } from '../lib/diagnostic'
-import { codecEstHevc, capacitesAnnoncees, capacitesPretes, marquerHevcDefaillant, urlAvecCapacites } from '../lib/capacites'
+import { codecEstHevc, capacitesAnnoncees, capacitesHlsNatif, capacitesPretes, marquerHevcDefaillant, urlAvecCapacites } from '../lib/capacites'
 import {
   AUCUNE_TENTATIVE, BADGE_DIRECT, DELAI_ATTENTE_LONGUE_MS, LIBELLE_CONVERSION, MESSAGE_4K, enConversion, erreurApresConversions, est4K,
   suiteApresErreur, urlForcee, type EtatTentatives, type ModeDirect, type ModeForce,
@@ -42,7 +42,7 @@ import {
 import { noterOuverture, noterPosition, estFavori, basculerFavori } from '../lib/preferences'
 import {
   creerDiffusion, demanderLien, detailsDiffusion, diffusionResoutLeCodec, lienAbsolu, parametresDiffusion, avecPosition,
-  preparerDiffusion, reglagesTeleviseur, type Diffusion, type EtatDiffusion,
+  preparerDiffusion, reglagesTeleviseur, lectureADiffuser, type Diffusion, type EtatDiffusion,
 } from '../lib/cast'
 import type { EtatLien } from '../components/DialogueDiffusion'
 import { versErreurLecteur } from '../lib/api'
@@ -286,8 +286,9 @@ export default function Lecture(props: {
    * est bornée) ; le reste suit la politique de reprise habituelle.
    */
   function traiterErreur(brute: ErreurLecteur) {
-    // Un film repart de la position ATTEINTE, pas du dernier saut demande (voir pointDeReprise).
-    if (!direct()) pointAtteint = pointDeReprise(position(), pointAtteint)
+    // Un film repart de la position ATTEINTE, pas du dernier saut demande (voir pointDeReprise) ;
+    // une source qui n'a pas avance garde le point tel quel (voir sourceAvancee).
+    if (!direct() && sourceAvancee) pointAtteint = pointDeReprise(position(), pointAtteint)
     // Apres des images, une place prise est une COUPURE (message dedie, meme reprise).
     const e = imagesVues ? enCoupure(brute) : brute
     const chaine = direct() ? chaineDeLecture(lectureDe(props.entree)) : undefined
@@ -329,6 +330,13 @@ export default function Lecture(props: {
   // n'est notee. Des essais rates (fournisseur en refus) ecrivaient 0 par-dessus la reprise
   // atteinte (MobLand S01E08, 09/12 : 31 min perdues).
   let aAvance = false
+  /**
+   * La source ACTUELLE a-t-elle avance ? Remis a faux a chaque ouverture (relance comprise).
+   * POURQUOI : une relance qui echoue avant la moindre image recalculait le point de reprise
+   * depuis sa position de depart, moins la marge : chaque essai rate reculait de 2 s
+   * (12/12, iPhone : 258, 256, 254, 252 s).
+   */
+  let sourceAvancee = false
 
   const pistes = creerPistes(() => video)
 
@@ -589,6 +597,7 @@ export default function Lecture(props: {
     const minuteurAttente = entree.type === 'live' ? setTimeout(() => poserAttenteLongue(true), DELAI_ATTENTE_LONGUE_MS) : undefined
     poserChargement(true)
     poserImageDisponible(false)
+    sourceAvancee = false
     poserPositionBrute(0)
     poserDureeBrute(0)
     poserDecalage(0)
@@ -629,7 +638,10 @@ export default function Lecture(props: {
           pointAtteint = pointDepart
           poserVerification(true)
           try {
-            p = await planVod({ lecture, capacites: cap, decalage: pointDepart, signal: abandon.signal })
+            // Lecteur d'Apple : un film fabrique lui est servi en HLS (il exige des plages
+            // d'octets qu'un flux fabrique ne peut pas donner), avec ce qu'il decode en fMP4.
+            const capacitesHls = lecteurApple(video) ? capacitesHlsNatif(video, cap, etatTentatives.sansHevc) : undefined
+            p = await planVod({ lecture, capacites: cap, capacitesHls, decalage: pointDepart, signal: abandon.signal })
           } finally {
             poserVerification(false)
           }
@@ -702,7 +714,7 @@ export default function Lecture(props: {
     }
     const auTemps = () => {
       poserPositionBrute(video.currentTime)
-      if (video.readyState > 0 && video.currentTime > 0) aAvance = true
+      if (video.readyState > 0 && video.currentTime > 0) aAvance = sourceAvancee = true
       // Le point atteint suit la LECTURE (US-45 CA8, B3) : changer de qualite
       // rouvre au point ou l'on en est, plus au dernier saut demande. Pas apres
       // un detachement (`load()` remet le media a zero et le signale) : la
@@ -861,9 +873,12 @@ export default function Lecture(props: {
    */
   async function diffuser() {
     if (diffusionEnCours()) return
-    const lecture = lectureEntree(props.entree)
+    // AirPlay : un film fabrique part en HLS (voir lectureADiffuser).
+    const lecture = lectureADiffuser(lectureEntree(props.entree), {
+      airplay: !direct() && lecteurApple(video), fichierTelQuel: !!plan() && !plan()!.viaService,
+    })
     // Un film repart d'où on en était, sur le téléviseur comme au retour (CA5).
-    if (!direct()) pointAtteint = pointDeReprise(position(), pointAtteint)
+    if (!direct() && sourceAvancee) pointAtteint = pointDeReprise(position(), pointAtteint)
     const parametres = avecPosition(parametresDiffusion(reglagesTeleviseur(), qualite()), direct() ? undefined : pointAtteint)
     let lien
     try {
@@ -988,7 +1003,7 @@ export default function Lecture(props: {
     poserImageDisponible(false)
     // L'écouteur d'erreur posé par `attacher` reste en place : seule la source
     // change, et le flux précédent est fermé par le navigateur lui-même.
-    video.src = urlVod(p!.lecture, borne)
+    video.src = urlSourceVod(p!, borne)
     void video.play().catch(() => {
       /* lecture différée jusqu'au geste de l'utilisateur */
     })

@@ -202,7 +202,7 @@ export function avecPosition(parametres: string, secondes: number | undefined): 
 // --- Lien signe (US-41 CA1) ---------------------------------------------------
 
 export interface LienDiffusion {
-  /** Adresse relative, signee : `/api/v1/cast/<jeton>/live/<chaine>.m3u8` ou `/vod/<id>`. */
+  /** Adresse relative, signee : `/api/v1/cast/<jeton>/live/<chaine>.m3u8`, `/vod/<id>` ou `/vod/<id>/hls/index.m3u8`. */
   url: string
   /** Expiration, RFC 3339. */
   expire: string
@@ -210,9 +210,21 @@ export interface LienDiffusion {
 
 export const PREFIXE_CAST = '/api/v1/cast/'
 
+/**
+ * Adresse de lecture a faire signer pour un film diffuse. AirPlay (Safari, iOS) : le recepteur
+ * n'ouvre un MP4 progressif que s'il repond aux plages d'octets, ce qu'un film fabrique ne fait
+ * pas ; il recoit donc la playlist HLS. Un fichier servi tel quel (mode direct) garde son
+ * adresse, qui repond aux plages. Ailleurs (Chromecast), rien ne change.
+ */
+export function lectureADiffuser(lecture: string, opts: { airplay: boolean; fichierTelQuel: boolean }): string {
+  const chemin = lecture.split('?', 1)[0] ?? lecture
+  if (!opts.airplay || opts.fichierTelQuel || !/^\/api\/v1\/vod\/[^/?#]+$/.test(chemin)) return lecture
+  return `${chemin}/hls/index.m3u8`
+}
+
 /** Le chemin signe est bien l'une des deux formes du contrat (rien d'autre n'est donne a un appareil). */
 export function lienValide(url: unknown): url is string {
-  return typeof url === 'string' && /^\/api\/v1\/cast\/[A-Za-z0-9_.~-]+\/(live\/[A-Za-z0-9_-]+\.m3u8|vod\/[^/?#]+)(\?[^#]*)?$/.test(url)
+  return typeof url === 'string' && /^\/api\/v1\/cast\/[A-Za-z0-9_.~-]+\/(live\/[A-Za-z0-9_-]+\.m3u8|vod\/[^/?#]+(\/hls\/index\.m3u8)?)(\?[^#]*)?$/.test(url)
 }
 
 /**

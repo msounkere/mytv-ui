@@ -32,6 +32,16 @@ export function hlsNatif(video: HTMLVideoElement): boolean {
   return video.canPlayType('application/vnd.apple.mpegurl') === 'probably'
 }
 
+/**
+ * Lecteur d'Apple (Safari sur Mac, tout navigateur sur iPhone et iPad : tous sont WebKit).
+ * Il lit le HLS lui-meme, et il est le seul a exiger d'un MP4 progressif qu'il reponde aux
+ * plages d'octets : un film fabrique par le serveur doit lui etre servi en HLS. Le fabricant
+ * du navigateur departage : Chrome repond lui aussi « maybe » au type HLS sans le lire.
+ */
+export function lecteurApple(video: Pick<HTMLVideoElement, 'canPlayType'>, vendeur = typeof navigator !== 'undefined' ? navigator.vendor : ''): boolean {
+  return /^Apple/.test(vendeur ?? '') && video.canPlayType('application/vnd.apple.mpegurl') !== ''
+}
+
 export interface OptionsAttache {
   /** Mode annonce par le serveur (`X-Mytv-Mode`) sur la playlist d'un direct. */
   surMode?: (mode: ModeDirect, codec?: string) => void
