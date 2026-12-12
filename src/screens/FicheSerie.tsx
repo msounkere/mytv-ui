@@ -562,7 +562,15 @@ export default function FicheSerie(props: {
 
         <Match when={fiche()}>
           {(_f) => (
-            <div style={{ display: 'grid', 'grid-template-rows': 'auto auto minmax(0, 1fr)', 'min-height': 0, 'min-width': 0 }}>
+            // Mobile : TOUTE la fiche defile d'un bloc. L'en-tete (affiche, resume, boutons)
+            // occupe presque tout l'ecran d'un telephone ; en le gardant fixe, la liste des
+            // episodes n'avait plus que quelques pixels et la page semblait bloquee (iPhone, 12/12).
+            <div
+              data-role="corps-serie"
+              style={estMobile()
+                ? { display: 'block', 'overflow-y': 'auto', 'min-height': 0, 'min-width': 0, '-webkit-overflow-scrolling': 'touch' }
+                : { display: 'grid', 'grid-template-rows': 'auto auto minmax(0, 1fr)', 'min-height': 0, 'min-width': 0 }}
+            >
               <header
                 data-role="entete-serie"
                 style={{
@@ -729,7 +737,7 @@ export default function FicheSerie(props: {
                 <Show
                   when={episodes().length > SEUIL_VIRTUEL}
                   fallback={
-                    <div style={{ height: '100%', overflow: 'auto' }}>
+                    <div style={estMobile() ? undefined : { height: '100%', overflow: 'auto' }}>
                       <For
                         each={episodes()}
                         fallback={<p class="tertiaire" style={{ padding: '14px' }}>Cette saison ne contient aucun episode lisible.</p>}
@@ -739,12 +747,16 @@ export default function FicheSerie(props: {
                     </div>
                   }
                 >
-                  <ListeVirtuelle
-                    elements={episodes()}
-                    hauteurLigne={HAUTEUR_LIGNE}
-                    ligne={(e) => Ligne(e)}
-                    vide={<p class="tertiaire" style={{ padding: '14px' }}>Cette saison ne contient aucun episode lisible.</p>}
-                  />
+                  {/* Liste virtuelle : il lui faut une hauteur. Sur mobile, ou la fiche defile
+                      d'un bloc, une fenetre de 70 % de l'ecran. */}
+                  <div style={estMobile() ? { height: '70vh' } : { height: '100%' }}>
+                    <ListeVirtuelle
+                      elements={episodes()}
+                      hauteurLigne={HAUTEUR_LIGNE}
+                      ligne={(e) => Ligne(e)}
+                      vide={<p class="tertiaire" style={{ padding: '14px' }}>Cette saison ne contient aucun episode lisible.</p>}
+                    />
+                  </div>
                 </Show>
               </section>
             </div>

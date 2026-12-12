@@ -197,6 +197,24 @@ for (const gabarit of gabarits) {
       v.ok(boite && boite.width >= 44 && boite.height >= 44, `CA4 bouton « ⋯ » 44 px au tactile (${boite?.width}×${boite?.height})`)
       const duree = await episodes.first().evaluate((el) => Array.from(el.querySelectorAll('span')).some((s) => /40:00/.test(s.textContent) && s.getBoundingClientRect().right <= document.documentElement.clientWidth))
       v.ok(duree, 'CA4 la duree de l episode reste visible a 390 px')
+      // iPhone, 12/12 : l'en-tete fixe ne laissait que quelques pixels a la liste, qui ne
+      // defilait pas. La fiche defile d'un bloc : la derniere ligne doit pouvoir venir a l'ecran
+      // et y avoir sa hauteur pleine.
+      const taille = page.viewportSize()
+      await page.setViewportSize({ width: 390, height: 520 }) // l'en-tete prend alors presque tout
+      // Les notifications des etapes precedentes flottent par-dessus : hors sujet ici.
+      await page.evaluate(() => document.querySelectorAll('[data-role^="toast"]').forEach((t) => { t.style.display = 'none' }))
+      const derniere = episodes.last()
+      await derniere.scrollIntoViewIfNeeded()
+      const vue = await derniere.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        const x = r.left + r.width / 2, y = r.top + Math.min(r.height / 2, 20)
+        const touche = document.elementFromPoint(x, y)
+        const qui = touche ? (touche.closest('[data-role]')?.getAttribute('data-role') ?? touche.tagName) : null
+        return { haut: Math.round(r.top), h: Math.round(r.height), ecran: window.innerHeight, touchable: !!touche && el.contains(touche), qui }
+      })
+      await page.setViewportSize(taille)
+      v.ok(vue.touchable && vue.h >= 40, `mobile : le dernier episode vient a l ecran en faisant defiler la fiche (${JSON.stringify(vue)})`)
     }
 
     v.ok(s.erreurs.length === 0, `aucune erreur de page (${s.erreurs.join(' | ') || 'aucune'})`)
