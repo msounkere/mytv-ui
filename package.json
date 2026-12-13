@@ -19,6 +19,8 @@
     "test:dist": "node tests/dist-sans-secrets.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
     "@solidjs/router": "^1.0.0",
     "@tanstack/solid-query": "^5.104.2",
     "@tanstack/solid-virtual": "^3.13.42",
@@ -32,6 +34,7 @@
     "vite-plugin-solid": "^2.11.14"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
     "playwright": "^1.64.0"
   }
 }

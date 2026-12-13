@@ -1,7 +1,12 @@
 # Integration continue de l'interface mytv-ui.
 # - verifier : tsc, tests unitaires, build, tests de bout en bout (Chromium, faux serveur).
-# - publier  : sur main seulement, l'interface compilee (mytv-ui-dist.tgz) attachee a une version
-#              GitHub « vAAAAMMJJ-sha » ; la VM la tire avec deploy/gcp/mettre-a-jour.sh (depot mytv).
+# - android  : app Android (lot 12, US-49) : tests JVM du module natif, APK release. Signe si les
+#              secrets MYTV_ANDROID_KEYSTORE_B64/_PASS/MYTV_ANDROID_KEY_ALIAS existent
+#              (mytv-android.apk), sinon non signe (mytv-android-non-signe.apk, a signer sur
+#              l'atelier avec android/signer.sh).
+# - publier  : sur main seulement, l'interface compilee (mytv-ui-dist.tgz) et l'APK attaches a une
+#              version GitHub « vAAAAMMJJ-sha » ; la VM la tire avec deploy/gcp/mettre-a-jour.sh
+#              (depot mytv).
 # NODE_OPTIONS=--tls-max-v1.2 dans les scripts npm est une contrainte de media-server, sans effet ici.
 name: ci
 on:
@@ -43,8 +48,68 @@ jobs:
             captures/
             test-results/
           if-no-files-found: ignore
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      etiquette: ${{ steps.version.outputs.etiquette }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      # Le CLI Capacitor 9 exige Node 24.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npx cap sync android
+      - name: version
+        id: version
+        run: echo "etiquette=v$(date -u +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: tests JVM et APK release
+        working-directory: android
+        run: >-
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+          -PmytvVersionCode=${{ github.run_number }}
+          -PmytvVersionName=${{ steps.version.outputs.etiquette }}
+      - name: signer (si les secrets existent)
+        env:
+          CLE_B64: ${{ secrets.MYTV_ANDROID_KEYSTORE_B64 }}
+          CLE_MDP: ${{ secrets.MYTV_ANDROID_KEYSTORE_PASS }}
+          CLE_ALIAS: ${{ secrets.MYTV_ANDROID_KEY_ALIAS }}
+        run: |
+          mkdir -p sortie-android
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if [ -n "$CLE_B64" ] && [ -n "$CLE_MDP" ] && [ -n "$CLE_ALIAS" ]; then
+            secrets=$(mktemp -d)
+            trap 'rm -rf "$secrets"' EXIT
+            chmod 700 "$secrets"
+            printf '%s' "$CLE_B64" | base64 -d > "$secrets/cle.p12"
+            printf '%s' "$CLE_MDP" > "$secrets/motdepasse"
+            android/signer.sh "$apk" "$secrets/cle.p12" "$secrets/motdepasse" "$CLE_ALIAS" sortie-android/mytv-android.apk
+          else
+            echo "::notice::secrets de signature absents : APK non signe (android/signer.sh sur l'atelier)"
+            cp "$apk" sortie-android/mytv-android-non-signe.apk
+          fi
+          ls -l sortie-android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-android
+          path: sortie-android/*.apk
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: rapports-android
+          path: android/app/build/reports/
+          if-no-files-found: ignore
   publier:
-    needs: verifier
+    needs: [verifier, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -62,11 +127,16 @@ jobs:
         run: |
           mkdir -p sortie
           tar czf sortie/mytv-ui-dist.tgz dist
-          cd sortie && sha256sum * > SHA256SUMS
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk-android
+          path: sortie
+      - name: sommes de controle
+        run: cd sortie && sha256sum * > SHA256SUMS
       - name: publier la version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          etiquette="v$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          etiquette="${{ needs.android.outputs.etiquette }}"
           gh release create "$etiquette" sortie/* --title "$etiquette" \
             --notes "$(git log -1 --pretty=%s) — commit ${GITHUB_SHA::7}"
