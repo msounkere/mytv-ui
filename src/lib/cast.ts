@@ -208,13 +208,17 @@ export function avecPosition(parametres: string, secondes: number | undefined): 
 // --- Lien signe (US-41 CA1) ---------------------------------------------------
 
 export interface LienDiffusion {
-  /** Adresse relative, signee : `/api/v1/cast/<jeton>/live/<chaine>.m3u8`, `/vod/<id>` ou `/vod/<id>/hls/index.m3u8`. */
+  /** Adresse relative, signee : `/api/v1/cast/<jeton>/live/<chaine>.m3u8|.ts`, `/vod/<id>` ou `/vod/<id>/hls/index.m3u8`. */
   url: string
   /** Expiration, RFC 3339. */
   expire: string
+  /** Type MIME du flux, quand le serveur le connait (US-48 CA3) : `video/mp2t`, `video/x-matroska`... */
+  type?: string
 }
 
 export const PREFIXE_CAST = '/api/v1/cast/'
+
+const TYPE_MIME = /^[a-z]+\/[A-Za-z0-9.+-]+$/
 
 /**
  * Adresse de lecture a faire signer pour un film diffuse. AirPlay (Safari, iOS) : le recepteur
@@ -245,9 +249,12 @@ export function decouperPourLien(url: string): { lecture: string; parametres: st
   return { lecture: chemin, parametres: morceaux.join('&') }
 }
 
-/** Le chemin signe est bien l'une des deux formes du contrat (rien d'autre n'est donne a un appareil). */
+/**
+ * Le chemin signe est bien l'une des formes du contrat (rien d'autre n'est donne a un appareil) :
+ * direct en HLS ou, pour un televiseur DLNA, en MPEG-TS continu (US-48 CA1), film ou sa playlist.
+ */
 export function lienValide(url: unknown): url is string {
-  return typeof url === 'string' && /^\/api\/v1\/cast\/[A-Za-z0-9_.~-]+\/(live\/[A-Za-z0-9_-]+\.m3u8|vod\/[^/?#]+(\/hls\/index\.m3u8)?)(\?[^#]*)?$/.test(url)
+  return typeof url === 'string' && /^\/api\/v1\/cast\/[A-Za-z0-9_.~-]+\/(live\/[A-Za-z0-9_-]+\.(?:m3u8|ts)|vod\/[^/?#]+(\/hls\/index\.m3u8)?)(\?[^#]*)?$/.test(url)
 }
 
 /**
@@ -262,7 +269,8 @@ export async function demanderLien(
 ): Promise<LienDiffusion> {
   const r = await appel<Partial<LienDiffusion>>('/cast/lien', { methode: 'POST', corps: { lecture, parametres } })
   if (!lienValide(r.url) || typeof r.expire !== 'string') throw new Error('lien de diffusion inattendu')
-  return { url: r.url, expire: r.expire }
+  // `type` (US-48 CA3) : repris seulement s'il a la forme d'un type MIME ; absent sinon.
+  return typeof r.type === 'string' && TYPE_MIME.test(r.type) ? { url: r.url, expire: r.expire, type: r.type } : { url: r.url, expire: r.expire }
 }
 
 /**
