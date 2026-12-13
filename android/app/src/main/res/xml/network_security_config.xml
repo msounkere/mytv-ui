@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  US-49 : les televiseurs DLNA ne parlent que HTTP sur le reseau local (description, SOAP), a des
+  adresses IP impossibles a enumerer ici : le clair est donc permis pour les connexions du module
+  natif. La WebView, elle, ne charge que https://mytv.msocasa.com (capacitor.config.ts,
+  allowNavigation) ; tout autre lien part dans le navigateur du telephone.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">mytv.msocasa.com</domain>
+    </domain-config>
+</network-security-config>

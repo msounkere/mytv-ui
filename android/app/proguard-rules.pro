@@ -19,3 +19,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# US-49 : classe nommee seulement dans le manifeste (meta-data Cast), invisible pour R8.
+-keep class com.msocasa.mytv.diffusion.CastOptionsProvider { <init>(); *; }
