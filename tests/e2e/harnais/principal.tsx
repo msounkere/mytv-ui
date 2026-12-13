@@ -37,6 +37,8 @@ declare global {
       semer: (entrees: Array<Record<string, unknown>>) => Promise<void>
       /** Position memorisee d'un film, comme si on s'y etait arrete. */
       semerReprise: (cle: string, position: number, duree: number) => Promise<void>
+      /** Position memorisee d'un contenu (Reprendre), telle que le lecteur l'a notee (US-50 CA5). */
+      reprise: (cle: string) => Promise<{ position: number; duree: number } | undefined>
       /** Injecte un evenement de telemetrie, comme le lecteur le noterait (US-38 CA4, US-39 CA2). */
       noter: (type: string, details: Record<string, string | number | boolean>) => void
       /** Lectures mesurees enregistrees (table `lectures`). */
@@ -62,6 +64,7 @@ window.harnais = {
   semerReprise: async (cle, position, duree) => {
     await db.reprises.put({ cle, position, duree, vuLe: Date.now() })
   },
+  reprise: (cle) => db.reprises.get(cle),
   noter,
   lectures: () => db.lectures.toArray(),
   ouvertures,

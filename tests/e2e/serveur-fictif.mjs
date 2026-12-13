@@ -34,6 +34,10 @@
 //              `GET|HEAD /api/v1/cast/<jeton>/live/<chaine>.m3u8|/seg/...|/vod/<id>` servis SANS cookie comme les
 //              routes normales (segments reecrits sous le prefixe signe) ; 401 jeton_invalide sinon ; OPTIONS 204 CORS.
 //              Le journal retient `corps` (lecture, parametres) de la demande de lien et `cookie` (presence).
+//   (US-48/50) le lien se demande aussi pour `/api/v1/live/<chaine>.ts` (MPEG-TS continu, televiseurs DLNA) et
+//              `/api/v1/vod/<id>/hls/index.m3u8` ; `parametres` admet `client=natif` ; la reponse porte `type`
+//              (`video/mp2t` pour .ts, `application/x-mpegURL` pour .m3u8, `video/x-matroska` pour un film en
+//              client natif : tous les films factices sont des MKV) ; `GET|HEAD /cast/<jeton>/live/<c>.ts` sert du TS.
 //   (US-43)    `GET /api/v1/profil/a_voir` -> { elements } poses par `POST /__a_voir` (etat de preparation simule) ;
 //              `PUT|DELETE /api/v1/profil/a_voir[/{id}]` -> 204, journalises ; `GET /api/v1/vod/{id}/disponibilite`
 //              -> reponse posee par `POST /__disponibilite` ({ id, reponse }), sinon { etat: immediat, debit_kbps: 12000 } ;
@@ -202,15 +206,18 @@ export async function demarrerServeur({ dossier, limites = { pagination_max: 200
           try { corps = JSON.parse(Buffer.concat(morceaux).toString('utf8')) } catch { return erreur(res, 400, 'requete_invalide', 'corps') }
           entree.corps = corps
           const lecture = typeof corps?.lecture === 'string' ? corps.lecture : ''
-          const cible = /^\/api\/v1\/(live\/[A-Za-z0-9_-]+\.m3u8|vod\/[^/?#]+)$/.exec(lecture)
+          const cible = /^\/api\/v1\/(live\/[A-Za-z0-9_-]+\.(?:m3u8|ts)|vod\/[^/?#]+(?:\/hls\/index\.m3u8)?)$/.exec(lecture)
           if (!cible) return erreur(res, 400, 'requete_invalide', 'lecture inconnue')
           const parametres = typeof corps.parametres === 'string' ? corps.parametres : ''
-          if (parametres && !/^(cap=[a-z0-9,]*|qualite=(auto|eco)|t=[0-9]+)(&(cap=[a-z0-9,]*|qualite=(auto|eco)|t=[0-9]+))*$/.test(parametres))
+          if (parametres && !/^(cap=[a-z0-9,]*|qualite=(auto|eco)|t=[0-9]+|client=natif)(&(cap=[a-z0-9,]*|qualite=(auto|eco)|t=[0-9]+|client=natif))*$/.test(parametres))
             return erreur(res, 400, 'requete_invalide', 'parametres')
           const jeton = 'cast' + Math.random().toString(36).slice(2, 12)
           const expire = new Date(Date.now() + DUREE_CAST_MS).toISOString()
           liensCast.set(jeton, { ressource: cible[1], expire })
-          json(res, 200, { url: `/api/v1/cast/${jeton}/${cible[1]}${parametres ? '?' + parametres : ''}`, expire })
+          // US-48 CA3 : le type MIME quand il est connu, absent sinon.
+          const type = cible[1].endsWith('.ts') ? 'video/mp2t' : cible[1].endsWith('.m3u8') ? 'application/x-mpegURL'
+            : /(^|&)client=natif(&|$)/.test(parametres) ? 'video/x-matroska' : undefined
+          json(res, 200, { url: `/api/v1/cast/${jeton}/${cible[1]}${parametres ? '?' + parametres : ''}`, expire, ...(type ? { type } : {}) })
         })
         return
       }
@@ -229,6 +236,11 @@ export async function demarrerServeur({ dossier, limites = { pagination_max: 200
         res.setHeader('Access-Control-Expose-Headers', 'X-Mytv-Mode, X-Mytv-Duree, X-Mytv-Codec')
         prefixe = `/api/v1/cast/${m[1]}`
         r = reste
+      }
+      if ((m = /^\/live\/([A-Za-z0-9_-]+)\.ts$/.exec(r))) {
+        // US-48 CA1 : MPEG-TS continu pour un televiseur DLNA (ici, un segment suffit).
+        res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-store' })
+        return req.method === 'HEAD' ? res.end() : res.end(segmentTs(0, DUREE_SEGMENT))
       }
       if ((m = /^\/live\/([A-Za-z0-9_-]+)\.m3u8$/.exec(r))) {
         const chaine = m[1]
