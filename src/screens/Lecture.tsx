@@ -45,6 +45,10 @@ import {
   preparerDiffusion, reglagesTeleviseur, lectureADiffuser, type Diffusion, type EtatDiffusion,
 } from '../lib/cast'
 import type { EtatLien } from '../components/DialogueDiffusion'
+import DialogueTeleviseurs from '../components/DialogueTeleviseurs'
+import Telecommande from '../components/Telecommande'
+import { natifDisponible } from '../lib/natif'
+import { creerDiffusionNatif } from './lecture/diffusion-natif'
 import { versErreurLecteur } from '../lib/api'
 import { modePipDisponible, ouvrirPipDocument, basculerPipNatif } from '../lib/pip'
 import { basculerPleinEcran } from './lecture/plein-ecran'
@@ -840,12 +844,13 @@ export default function Lecture(props: {
       poserEtatDiffusion(e)
       // Route changée par iOS hors de notre bouton : Safari peut recharger le film à zéro.
       if (!diffusionEnCours() && (avant === 'diffusion') !== (e === 'diffusion') && !retourRoute) armerRetour()
-      if (!diffusionEnCours()) return
+      // Dans l'app, la diffusion passe par le module natif : la Remote Playback de la WebView n'y a pas part.
+      if (!diffusionEnCours() || natif?.actif()) return
       if (e === 'diffusion') {
         // AirPlay : l'élément suit la route sans fil ; c'est sa lecture qui part sur la TV.
         if (airplayNatif() && el.paused) void el.play().catch(() => {})
         debutDiffusionMs = Date.now()
-        noter('diffusion:debut', detailsDiffusion(lectureEntree(props.entree), navigator.userAgent))
+        noter('diffusion:debut', { ...detailsDiffusion(lectureEntree(props.entree), navigator.userAgent), protocole: 'remote' })
       } else if (e !== 'connexion') {
         // L'appareil a lâché (arrêt depuis le téléviseur, perte) : retour local.
         void terminerDiffusion()
@@ -986,6 +991,8 @@ export default function Lecture(props: {
 
   async function diffuser() {
     if (diffusionEnCours()) return
+    // App Android : la liste des téléviseurs du module natif (US-50).
+    if (natif) return calques.poserDiffusionOuverte(true)
     if (airplayNatif()) {
       diffuserAirPlay()
       return
@@ -1022,7 +1029,7 @@ export default function Lecture(props: {
   async function terminerDiffusion() {
     if (!diffusionEnCours()) return
     if (debutDiffusionMs) {
-      noter('diffusion:fin', detailsDiffusion(lectureEntree(props.entree), navigator.userAgent, (Date.now() - debutDiffusionMs) / 1000))
+      noter('diffusion:fin', { ...detailsDiffusion(lectureEntree(props.entree), navigator.userAgent, (Date.now() - debutDiffusionMs) / 1000), protocole: 'remote' })
       debutDiffusionMs = 0
     }
     diffusion.vider()
@@ -1037,6 +1044,35 @@ export default function Lecture(props: {
     }
     await terminerDiffusion()
   }
+
+  /**
+   * App Android (US-50) : liste des téléviseurs et télécommande par le module natif. Le
+   * lecteur ne fournit que ses gestes ; hors de l'app, `natif` est absent et rien ne change.
+   */
+  const natif = natifDisponible()
+    ? creerDiffusionNatif({
+        entree: () => props.entree,
+        lecture: () => lectureEntree(props.entree),
+        direct,
+        pointAtteint: () => {
+          if (!direct() && sourceAvancee) pointAtteint = pointDeReprise(position(), pointAtteint)
+          return pointAtteint
+        },
+        dureeLocale: duree,
+        couperLocal: () => {
+          poserDiffusionEnCours(true)
+          annulerFinDifferee()
+          poserImageDisponible(false)
+          calques.poserDiffusionOuverte(false)
+        },
+        reprendreLocal: (p) => {
+          if (p !== undefined && !direct()) pointAtteint = p
+          poserDiffusionEnCours(false)
+        },
+        arret,
+        notifier,
+      })
+    : undefined
 
   /** Navigateur sans Remote Playback (US-41 CA4) : le lien signé, absolu, dans le presse-papiers. */
   async function copierLien() {
@@ -1077,6 +1113,7 @@ export default function Lecture(props: {
   }
 
   function basculerLecture() {
+    if (natif?.actif()) return natif.basculerLecture()
     // Pendant la préparation de la diffusion, un `play()` local chargerait le
     // lien signé ici même : interdit tant que l'appareil n'a pas la main (CA3).
     if (diffusionEnCours() && etatDiffusion() !== 'diffusion') return
@@ -1166,6 +1203,7 @@ export default function Lecture(props: {
   }
 
   function deplacer(secondes: number) {
+    if (natif?.actif()) return natif.deplacer(secondes)
     demanderPosition(position() + secondes)
   }
 
@@ -1411,7 +1449,7 @@ export default function Lecture(props: {
     // dans le message, juste à côté.
     actions.push({
       libelle: 'Réessayer',
-      principale: erreur()!.couche !== 'codec' || !diffusionSupportee(),
+      principale: erreur()!.couche !== 'codec' || !(diffusionSupportee() || natif),
       surAction: () => {
         // Geste de l'utilisateur : le compte des conversions repart de zéro.
         etatTentatives = AUCUNE_TENTATIVE
@@ -1421,7 +1459,7 @@ export default function Lecture(props: {
         panne.relancer()
       },
     })
-    if (erreur()!.couche === 'codec' && diffusionSupportee())
+    if (erreur()!.couche === 'codec' && (diffusionSupportee() || natif))
       actions.push({ libelle: 'Diffuser vers le téléviseur', principale: true, surAction: () => void diffuser() })
     actions.push({ libelle: 'Retour', surAction: () => arreter() })
     return actions
@@ -1438,7 +1476,7 @@ export default function Lecture(props: {
   }
 
   const etatMini = () =>
-    erreur() ? (erreur()!.couche === 'fournisseur' ? 'Abonnement refusé' : 'Erreur de lecture') : chargement() ? 'Connexion…' : enPause() ? 'En pause' : undefined
+    natif?.actif() ? 'Sur le téléviseur' : erreur() ? (erreur()!.couche === 'fournisseur' ? 'Abonnement refusé' : 'Erreur de lecture') : chargement() ? 'Connexion…' : enPause() ? 'En pause' : undefined
 
   const horaireEnCours = createMemo(() => {
     const p = zapping.enCours()
@@ -1800,7 +1838,42 @@ export default function Lecture(props: {
             />
           </Show>
 
-          <Show when={calques.diffusionOuverte()}>
+          <Show when={natif?.actif()}>
+            {(a) => (
+              <Telecommande
+                titre={a().titre}
+                appareil={a().appareil}
+                etat={natif!.etat()}
+                direct={a().direct}
+                position={natif!.position()}
+                duree={natif!.duree()}
+                volume={natif!.volume()}
+                surLecture={natif!.basculerLecture}
+                surDeplacer={natif!.deplacer}
+                surAller={natif!.allerA}
+                surVolume={natif!.changerVolume}
+                surZapper={a().direct ? zapping.zapper : undefined}
+                surArreter={() => void natif!.arreter()}
+                surChangerAppareil={() => calques.poserDiffusionOuverte(true)}
+              />
+            )}
+          </Show>
+
+          {/* `natif` est fixe pour la vie du lecteur : lu directement, jamais par l'accesseur du
+              <Show>, que le nettoyage du panneau (arrêt de la recherche) relirait périmé. */}
+          <Show when={calques.diffusionOuverte() && natif}>
+            <DialogueTeleviseurs
+              appareils={natif!.appareils()}
+              recherche={natif!.recherche()}
+              basPx={HAUTEUR_CONTROLES[direct() ? 'live' : 'vod'] + 16}
+              surRechercher={natif!.lancerRecherche}
+              surArreterRecherche={natif!.arreterRecherche}
+              surChoisir={(a) => void natif!.choisir(a)}
+              surFermer={() => calques.poserDiffusionOuverte(false)}
+            />
+          </Show>
+
+          <Show when={calques.diffusionOuverte() && !natif}>
             <DialogueDiffusion
               etat={etatDiffusion()}
               supportee={diffusionSupportee()}
