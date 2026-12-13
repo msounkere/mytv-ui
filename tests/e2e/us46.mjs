@@ -323,7 +323,7 @@ const SCENARIOS = {
       const { page, serveur, semerReprise, reprise, chemin, menu, item, toast, texte, requetes } = o
       // S01E01 vu a 92 % (entre les anciens seuils 90/95), un film a 45 s de la fin.
       await semerReprise('series:iptva:500111.mkv', 2208, 2400, { serie: 'series:iptva:s5001', age: 1000 })
-      await semerReprise('vod:iptva:5005', 55, 100, { age: 2000 })
+      await semerReprise('vod:iptva:5005', 400, 445, { age: 2000 }) // 45 s de la fin, regarde plus de 2 min
       await page.goto(`${serveur.origine}/`)
       const rangee = page.locator('section[aria-label="Reprendre"]')
       await rangee.waitFor()

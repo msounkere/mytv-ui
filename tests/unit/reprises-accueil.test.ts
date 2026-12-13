@@ -15,7 +15,7 @@ const ep = (n: number, vuLe: number, position = 600): Reprise =>
 // Regression (reel, 31/10) : les episodes en cours n'apparaissaient jamais dans
 // « Continuer a regarder », seuls les films.
 test('CA3 un episode en cours est represente par sa serie', () => {
-  const r = joindreReprises([ep(768606, 20), { cle: film.cle, position: 98, duree: 6162, vuLe: 10 }], catalogue, 12)
+  const r = joindreReprises([ep(768606, 20), { cle: film.cle, position: 600, duree: 6162, vuLe: 10 }], catalogue, 12)
   assert.deepEqual(r.map((x) => [x.entree.cle, x.episode]), [[serie.cle, true], [film.cle, false]])
 })
 
@@ -29,18 +29,18 @@ test('CA3 une serie n apparait qu une fois, pour son episode le plus recent', ()
 // un film vu sort ; les cles inconnues sont ecartees ; la limite est respectee.
 test('CA3 un film vu (>= 0,9) sort, une serie a l episode vu reste, inconnus ecartes, limite', () => {
   const r = joindreReprises(
-    [ep(1, 40, 2990), { cle: 'vod:iptva:inconnu', position: 1, duree: 10, vuLe: 35 }, { cle: film.cle, position: 9, duree: 10, vuLe: 30 }],
+    [ep(1, 40, 2990), { cle: 'vod:iptva:inconnu', position: 1, duree: 10, vuLe: 35 }, { cle: film.cle, position: 900, duree: 1000, vuLe: 30 }],
     catalogue, 5,
   )
   assert.deepEqual(r.map((x) => x.entree.cle), [serie.cle], 'le film a 90 % est vu : il sort ; la serie reste')
   // Seuil UNIQUE 0,9 : a 89 % le film est encore « a reprendre » (mutation 0,95 -> ce test et le suivant rougissent).
-  assert.deepEqual(joindreReprises([{ cle: film.cle, position: 8.9, duree: 10, vuLe: 1 }], catalogue, 5).map((x) => x.entree.cle), [film.cle])
-  assert.deepEqual(joindreReprises([{ cle: film.cle, position: 9.2, duree: 10, vuLe: 1 }], catalogue, 5), [], '92 % : vu')
-  assert.equal(joindreReprises([ep(1, 3), ep(2, 2), { cle: film.cle, position: 1, duree: 10, vuLe: 1 }], catalogue, 1).length, 1)
+  assert.deepEqual(joindreReprises([{ cle: film.cle, position: 890, duree: 1000, vuLe: 1 }], catalogue, 5).map((x) => x.entree.cle), [film.cle])
+  assert.deepEqual(joindreReprises([{ cle: film.cle, position: 920, duree: 1000, vuLe: 1 }], catalogue, 5), [], '92 % : vu')
+  assert.equal(joindreReprises([ep(1, 3), ep(2, 2), { cle: film.cle, position: 300, duree: 1000, vuLe: 1 }], catalogue, 1).length, 1)
 })
 
 test('CA3 « Retirer de Reprendre » cache l entree sans toucher aux lignes', () => {
-  const lignes = [ep(1, 3), { cle: film.cle, position: 1, duree: 10, vuLe: 1 }]
+  const lignes = [ep(1, 3), { cle: film.cle, position: 300, duree: 1000, vuLe: 1 }]
   const r = joindreReprises(lignes, catalogue, 12, new Set([serie.cle]))
   assert.deepEqual(r.map((x) => x.entree.cle), [film.cle])
   assert.equal(lignes.length, 2)
@@ -87,4 +87,14 @@ test('CA3 « reste 1 min » sous la minute, jamais « 0 min »', () => {
   assert.equal(resteLisible(0), 'reste 1 min')
   assert.equal(resteLisible(23 * 60), 'reste 23 min')
   assert.equal(resteLisible(3600 + 5 * 60), 'reste 1 h 05')
+})
+
+// 13/12 : des series seulement ouvertes (mauvaise langue, clic par erreur) remplissaient la rangee.
+test('Reprendre : un contenu ouvert moins de 2 min n y entre pas ; une serie, si un episode a ete regarde', () => {
+  const ouvert = (n: number, vuLe: number) => ep(n, vuLe, 30)
+  assert.deepEqual(joindreReprises([ouvert(1, 5), { cle: film.cle, position: 60, duree: 6000, vuLe: 4 }], catalogue, 12), [])
+  // Le prochain episode juste ouvert ramene la serie, puisqu'un autre a ete regarde.
+  const r = joindreReprises([ouvert(2, 5), ep(1, 3, 2990)], catalogue, 12)
+  assert.deepEqual(r.map((x) => [x.entree.cle, x.ligne.cle]), [[serie.cle, 'series:iptva:2.mkv']])
+  assert.deepEqual(joindreReprises([{ cle: film.cle, position: 120, duree: 6000, vuLe: 1 }], catalogue, 12).map((x) => x.entree.cle), [film.cle])
 })

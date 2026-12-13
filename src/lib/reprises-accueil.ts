@@ -22,6 +22,9 @@ export interface RepriseJointe {
   episode: boolean
 }
 
+/** En deca (secondes), un contenu a ete ouvert, pas regarde : il n'est pas a reprendre. */
+export const SEUIL_REGARDE_S = 120
+
 /** Part au-dela de laquelle un contenu est considere termine : le seuil unique. */
 export const PART_TERMINEE = PART_VUE
 
@@ -48,12 +51,19 @@ export function joindreReprises(
   limite: number,
   cachees: ReadonlySet<string> = new Set(),
 ): RepriseJointe[] {
+  // Une serie n'est « a reprendre » que si un de ses episodes a ete vraiment regarde : un
+  // episode ouvert puis quitte (mauvaise langue, clic par erreur) ne l'amene plus (13/12).
+  const regardees = new Set<string>()
+  for (const l of lignes) if (l.serie && l.position >= SEUIL_REGARDE_S) regardees.add(l.serie)
   const vues = new Set<string>()
   const sortie: RepriseJointe[] = []
   for (const ligne of lignes) {
     if (!(ligne.duree > 0)) continue
     const directe = entrees.get(ligne.cle)
     if (directe && estVu(ligne.position, ligne.duree)) continue
+    // Un film ouvert quelques secondes n'est pas « en cours » (meme seuil que la box IPTV).
+    if (directe && !ligne.serie && ligne.position < SEUIL_REGARDE_S) continue
+    if (!directe && ligne.serie && !regardees.has(ligne.serie)) continue
     const entree = directe ?? (ligne.serie ? entrees.get(ligne.serie) : undefined)
     if (!entree || vues.has(entree.cle) || cachees.has(entree.cle)) continue
     vues.add(entree.cle)
