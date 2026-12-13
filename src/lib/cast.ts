@@ -72,6 +72,9 @@ export function creerDiffusion(video: HTMLVideoElement): Diffusion {
     const cb = () => poser(airplay.webkitCurrentPlaybackTargetIsWireless ? 'diffusion' : 'prete')
     video.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', cb)
     nettoyages.push(() => video.removeEventListener('webkitcurrentplaybacktargetiswirelesschanged', cb))
+    // L'evenement ne vient pas toujours (iPhone vers une TV LG, 13/12) : l'etat est aussi relu.
+    const releve = setInterval(cb, 1000)
+    nettoyages.push(() => clearInterval(releve))
   } else if (remote) {
     remote.watchAvailability((dispo) => poser(dispo ? 'prete' : 'indisponible')).catch(() => {})
     const surEvenement: Array<[string, () => void]> = [

@@ -795,7 +795,6 @@ export default function Lecture(props: {
       poserEtatDiffusion(e)
       if (!diffusionEnCours()) return
       if (e === 'diffusion') {
-        clearTimeout(attenteAirPlay)
         // AirPlay : l'élément suit la route sans fil ; c'est sa lecture qui part sur la TV.
         if (airplayNatif() && el.paused) void el.play().catch(() => {})
         debutDiffusionMs = Date.now()
@@ -917,11 +916,6 @@ export default function Lecture(props: {
       clearInterval(minuteur)
     })
   })
-  // Le sélecteur AirPlay ne dit pas quand il se ferme sans choix : sans appareil choisi
-  // dans la minute, la lecture reprend ici.
-  let attenteAirPlay: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => clearTimeout(attenteAirPlay))
-
   function diffuserAirPlay() {
     const lien = lienAirPlay
     if (!lien) {
@@ -935,10 +929,9 @@ export default function Lecture(props: {
     video.src = lien.url
     // Dans le geste : rien n'a été attendu depuis le toucher.
     void diffusion.choisir().catch(() => {})
-    clearTimeout(attenteAirPlay)
-    attenteAirPlay = setTimeout(() => {
-      if (etatDiffusion() !== 'diffusion' && etatDiffusion() !== 'connexion') void terminerDiffusion()
-    }, 60_000)
+    // Pas de retour automatique a la lecture locale : l'iPhone ne previent pas toujours que la
+    // TV est choisie (13/12 : un minuteur d'une minute a repris la lecture locale en pleine
+    // diffusion, la TV a perdu son lien). Le retour se fait par « Arrêter la diffusion ».
   }
 
   async function diffuser() {
