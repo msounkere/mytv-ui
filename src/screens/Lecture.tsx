@@ -795,6 +795,9 @@ export default function Lecture(props: {
       poserEtatDiffusion(e)
       if (!diffusionEnCours()) return
       if (e === 'diffusion') {
+        clearTimeout(attenteAirPlay)
+        // AirPlay : l'élément suit la route sans fil ; c'est sa lecture qui part sur la TV.
+        if (airplayNatif() && el.paused) void el.play().catch(() => {})
         debutDiffusionMs = Date.now()
         noter('diffusion:debut', detailsDiffusion(lectureEntree(props.entree), navigator.userAgent))
       } else if (e !== 'connexion') {
@@ -871,8 +874,8 @@ export default function Lecture(props: {
    * coupé et l'élément reçoit ce lien SANS le charger (CA3) ; 3. le sélecteur
    * natif. L'appareil va chercher le flux lui-même, sans cookie, d'où qu'il soit.
    */
-  async function diffuser() {
-    if (diffusionEnCours()) return
+  /** Adresse et paramètres du lien à faire signer pour la diffusion (position du film comprise). */
+  function demandeDiffusion() {
     // AirPlay : un film fabrique part en HLS (voir lectureADiffuser).
     const lecture = lectureADiffuser(lectureEntree(props.entree), {
       airplay: !direct() && lecteurApple(video), fichierTelQuel: !!plan() && !plan()!.viaService,
@@ -880,6 +883,71 @@ export default function Lecture(props: {
     // Un film repart d'où on en était, sur le téléviseur comme au retour (CA5).
     if (!direct() && sourceAvancee) pointAtteint = pointDeReprise(position(), pointAtteint)
     const parametres = avecPosition(parametresDiffusion(reglagesTeleviseur(), qualite()), direct() ? undefined : pointAtteint)
+    return { lecture, parametres }
+  }
+
+  /**
+   * AirPlay (Safari, iPhone) : le sélecteur d'Apple ne s'ouvre QUE dans le geste même de
+   * l'utilisateur. Après l'attente du lien signé, le geste est consommé et Safari ignore la
+   * demande sans rien dire (iPhone, 13/12 : « Choisir un appareil » n'ouvrait aucune liste).
+   * Le lien est donc préparé dès l'ouverture du panneau, et rafraîchi (position) tant qu'il
+   * reste ouvert ; le bouton l'utilise sans rien attendre.
+   */
+  const airplayNatif = () => lecteurApple(video) && typeof (video as { webkitShowPlaybackTargetPicker?: unknown }).webkitShowPlaybackTargetPicker === 'function'
+  let lienAirPlay: { url: string } | null = null
+  createEffect(() => {
+    if (!calques.diffusionOuverte() || diffusionEnCours() || !airplayNatif()) {
+      lienAirPlay = null
+      return
+    }
+    let fini = false
+    const preparer = async () => {
+      try {
+        const { lecture, parametres } = untrack(demandeDiffusion)
+        const l = await demanderLien(lecture, parametres)
+        if (!fini) lienAirPlay = l
+      } catch {
+        // Le bouton dira que le lien n'est pas prêt ; nouvel essai au prochain tour.
+      }
+    }
+    void preparer()
+    const minuteur = setInterval(() => void preparer(), 20_000)
+    onCleanup(() => {
+      fini = true
+      clearInterval(minuteur)
+    })
+  })
+  // Le sélecteur AirPlay ne dit pas quand il se ferme sans choix : sans appareil choisi
+  // dans la minute, la lecture reprend ici.
+  let attenteAirPlay: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(attenteAirPlay))
+
+  function diffuserAirPlay() {
+    const lien = lienAirPlay
+    if (!lien) {
+      notifier('Lien de diffusion en préparation, réessayez dans un instant', 'limite')
+      return
+    }
+    poserDiffusionEnCours(true)
+    annulerFinDifferee()
+    poserImageDisponible(false)
+    video.preload = 'none'
+    video.src = lien.url
+    // Dans le geste : rien n'a été attendu depuis le toucher.
+    void diffusion.choisir().catch(() => {})
+    clearTimeout(attenteAirPlay)
+    attenteAirPlay = setTimeout(() => {
+      if (etatDiffusion() !== 'diffusion' && etatDiffusion() !== 'connexion') void terminerDiffusion()
+    }, 60_000)
+  }
+
+  async function diffuser() {
+    if (diffusionEnCours()) return
+    if (airplayNatif()) {
+      diffuserAirPlay()
+      return
+    }
+    const { lecture, parametres } = demandeDiffusion()
     let lien
     try {
       lien = await demanderLien(lecture, parametres)
