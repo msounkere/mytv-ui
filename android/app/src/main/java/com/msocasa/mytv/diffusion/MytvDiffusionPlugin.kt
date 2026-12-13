@@ -106,7 +106,7 @@ class MytvDiffusionPlugin : Plugin() {
         // Une recherche relancee clot la precedente : seule la derniere rend le verrou multicast.
         dlna.chercher(DUREE_RECHERCHE_DLNA_MS) { if (g == generation) libererVerrou() }
         principal.post { cast?.demarrer() }
-        principal.postDelayed({ call.resolve(JSObject().put("appareils", appareilsJs())) }, DELAI_PREMIERE_LISTE_MS)
+        principal.postDelayed({ call.resolve(listeJs()) }, DELAI_PREMIERE_LISTE_MS)
     }
 
     @PluginMethod
@@ -219,29 +219,28 @@ class MytvDiffusionPlugin : Plugin() {
 
     // --- evenements -----------------------------------------------------------------------------
 
-    private fun appareilsJs(): JSArray {
-        val tous = dlna.appareils + (cast?.appareils ?: emptyList())
-        val arr = JSArray()
-        for (a in tous) {
-            val o = JSObject().put("id", a.id).put("nom", a.nom).put("protocole", a.protocole.js)
-            a.modele?.let { o.put("modele", it) }
-            a.formats?.let { f -> o.put("formats", JSArray().apply { f.forEach { put(it) } }) }
-            arr.put(o)
-        }
-        return arr
-    }
+    /** { appareils: Appareil[] } : DLNA et Cast fusionnes. */
+    private fun listeJs(): JSObject = versJs(Contrat.appareils(dlna.appareils + (cast?.appareils ?: emptyList())))
 
     private fun publierAppareils() {
-        notifyListeners("appareils", JSObject().put("appareils", appareilsJs()))
+        notifyListeners(Contrat.EVENEMENT_APPAREILS, listeJs())
     }
 
     private fun emettreEtat(e: EtatAppareil) {
-        val o = JSObject().put("appareil", e.appareil).put("etat", e.etat.js)
-        e.position?.let { o.put("position", it) }
-        e.duree?.let { o.put("duree", it) }
-        e.volume?.let { o.put("volume", it) }
-        e.message?.let { o.put("message", it) }
-        notifyListeners("etat", o)
+        notifyListeners(Contrat.EVENEMENT_ETAT, versJs(Contrat.etat(e)))
+    }
+
+    private fun versJs(m: Map<String, Any>): JSObject {
+        val o = JSObject()
+        for ((k, v) in m) o.put(k, valeurJs(v))
+        return o
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun valeurJs(v: Any): Any = when (v) {
+        is Map<*, *> -> versJs(v as Map<String, Any>)
+        is List<*> -> JSArray().apply { v.forEach { put(valeurJs(it!!)) } }
+        else -> v
     }
 
     private fun rejeter(call: PluginCall, e: ErreurDiffusion) = call.reject(e.message, e.code)
