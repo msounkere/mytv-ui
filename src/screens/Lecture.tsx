@@ -706,6 +706,8 @@ export default function Lecture(props: {
 
   // Miroir de l'élément <video> vers les signaux de la barre de contrôles, et
   // objet de diffusion : branches sur CHAQUE element cree (voir `generation`).
+  /** Retour au point atteint après un rechargement de la même source par Safari (voir brancherVideo). */
+  let retourRoute: { src: string; cible: number; jusqua: number } | null = null
   function brancherVideo(el: HTMLVideoElement) {
     video = el
     const lire = () => {
@@ -776,7 +778,48 @@ export default function Lecture(props: {
         })
       }
     }
+    // AirPlay pris ou rendu par iOS lui-même (commandes de la vidéo, centre de contrôle, TV
+    // qui lâche la route en pause) : Safari RECHARGE la source et repart de zéro (13/12 : film
+    // repris au début après une pause, et la reprise sauvegardée écrasée par ce zéro). On garde
+    // le point atteint ; au rechargement de la MÊME source, on y revient.
+    let dernierTemps = 0
+    let sautVoulu = false
+    const suivreTemps = () => {
+      const t = el.currentTime
+      if (retourRoute && Date.now() > retourRoute.jusqua) retourRoute = null
+      if (retourRoute) {
+        if (el.currentSrc !== retourRoute.src) retourRoute = null
+        else if (t < retourRoute.cible - 10 && el.seekable.length > 0 && el.seekable.end(el.seekable.length - 1) >= retourRoute.cible) {
+          const cible = retourRoute.cible
+          retourRoute = null
+          el.currentTime = cible
+          return
+        } else if (Math.abs(t - retourRoute.cible) <= 10) retourRoute = null
+        if (retourRoute) return
+      }
+      // Un recul de plus de 30 s sans déplacement demandé n'est pas une lecture : c'est un
+      // rechargement, il ne doit pas effacer le point atteint.
+      if (t > 0 && (sautVoulu || t >= dernierTemps - 30)) {
+        dernierTemps = t
+        sautVoulu = false
+      }
+    }
+    const armerRetour = () => {
+      if (props.entree.type === 'live' || dernierTemps < 10 || !el.currentSrc) return
+      retourRoute = { src: el.currentSrc, cible: dernierTemps, jusqua: Date.now() + 60_000 }
+    }
+    const auxMetadonnees = () => {
+      // Nouvelle source posée par l'application (autre contenu, déplacement par `?t=`) : on repart.
+      if (retourRoute && el.currentSrc !== retourRoute.src) retourRoute = null
+      if (!retourRoute && el.currentSrc !== srcSuivie) dernierTemps = 0
+      srcSuivie = el.currentSrc
+      suivreTemps()
+    }
+    let srcSuivie = ''
     const evenements: Array<[string, () => void]> = [
+      ['emptied', armerRetour],
+      ['seeking', () => { if (!retourRoute) sautVoulu = true; else if (Math.abs(el.currentTime - retourRoute.cible) > 10) retourRoute = null }],
+      ['loadedmetadata', auxMetadonnees], ['canplay', suivreTemps], ['timeupdate', suivreTemps],
       ['play', () => { poserEnPause(false); lire() }],
       ['ended', alaFin],
       ['pause', () => { poserEnPause(true); lire() }],
@@ -793,7 +836,10 @@ export default function Lecture(props: {
     poserDiffusionSupportee(d.supportee())
     poserEtatDiffusion(d.etat())
     d.surChangement((e) => {
+      const avant = etatDiffusion()
       poserEtatDiffusion(e)
+      // Route changée par iOS hors de notre bouton : Safari peut recharger le film à zéro.
+      if (!diffusionEnCours() && (avant === 'diffusion') !== (e === 'diffusion') && !retourRoute) armerRetour()
       if (!diffusionEnCours()) return
       if (e === 'diffusion') {
         // AirPlay : l'élément suit la route sans fil ; c'est sa lecture qui part sur la TV.
@@ -836,6 +882,9 @@ export default function Lecture(props: {
       if (cleTerminee === cle) return
       // Rien n'a encore ete lu de ce contenu (essais rates) : ne pas ecraser la reprise.
       if (!aAvance) return
+      // Film rechargé par un changement de route AirPlay, pas encore ramené au point atteint.
+      // (Après un détachement, `currentSrc` est vide : la sauvegarde de sortie passe.)
+      if (retourRoute && video.currentSrc === retourRoute.src && Date.now() < retourRoute.jusqua) return
       // Le décalage du dernier `?t=` est compris dans `position()` : sans lui,
       // reprendre un film déplacé le ramènerait au début.
       const d = duree()

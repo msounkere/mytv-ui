@@ -161,6 +161,14 @@ const jetonDe = (url) => /\/api\/v1\/cast\/([^/]+)\//.exec(url ?? '')?.[1]
     v.ok(await jusqua(() => banc.api((r) => r.chemin === '/api/v1/vod/iptva:100' && r.methode === 'GET' && r.t > tClic3).length >= 1, 8000), 'le film est rouvert par l adresse normale')
     v.ok(await jusqua(() => page.evaluate(() => document.querySelector('video').currentTime >= 7.5), 10_000), `reprise au point atteint (${await page.evaluate(() => document.querySelector('video').currentTime.toFixed(1))} s, marge de reprise 2 s)`)
 
+    // --- 4. AirPlay rendu par iOS hors du bouton : Safari recharge la MEME source a zero ----------
+    console.log('A4. rechargement de la meme source (route AirPlay changee) : retour au point atteint')
+    await page.evaluate(() => { const el = document.querySelector('video'); el.currentTime = 15 })
+    v.ok(await jusqua(() => page.evaluate(() => document.querySelector('video').currentTime >= 14.5), 5000), 'position a 15 s')
+    await attendre(500)
+    await page.evaluate(() => { const el = document.querySelector('video'); el.src = el.currentSrc })
+    v.ok(await jusqua(() => page.evaluate(() => { const el = document.querySelector('video'); return el.readyState >= 1 && el.currentTime >= 13 }), 10_000), `revenu au point atteint apres le rechargement (${await page.evaluate(() => document.querySelector('video').currentTime.toFixed(1))} s)`)
+
     v.ok(banc.externes.length === 0, `aucune requete hors 127.0.0.1 (${banc.externes.length})`)
     v.info(`erreurs de page : ${banc.erreursPage.length}`)
   } finally {
