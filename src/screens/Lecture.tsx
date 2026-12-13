@@ -1805,6 +1805,7 @@ export default function Lecture(props: {
                 surVolume={natif!.changerVolume}
                 surZapper={a().direct ? zapping.zapper : undefined}
                 surArreter={() => void natif!.arreter()}
+                surChangerAppareil={() => calques.poserDiffusionOuverte(true)}
               />
             )}
           </Show>

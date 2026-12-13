@@ -34,7 +34,9 @@ export default function DialogueTeleviseurs(props: {
         position: 'absolute', right: estBureau() ? '16px' : '8px',
         bottom: estBureau() ? `${props.basPx}px` : '8px',
         width: estBureau() ? '330px' : 'min(330px, calc(100% - 16px))', padding: '6px',
-        ...(estBureau() ? {} : { 'max-height': 'calc(100% - 16px)', overflow: 'auto', 'z-index': 6 }),
+        // Au-dessus de la télécommande (z 4) : on change de téléviseur pendant une diffusion.
+        'z-index': 6,
+        ...(estBureau() ? {} : { 'max-height': 'calc(100% - 16px)', overflow: 'auto' }),
         background: 'rgba(13,20,30,.86)',
         'backdrop-filter': 'blur(20px) saturate(1.4)',
         border: '1px solid rgba(160,190,225,.16)',

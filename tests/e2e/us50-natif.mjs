@@ -189,18 +189,33 @@ try {
   v.ok(flux(tZap).length === 0, `CA4 aucun flux depuis la page au zapping (${flux(tZap).map((r) => r.chemin).join(' ')})`)
   v.ok(await jusqua(() => evenements().filter((e) => e.type === 'diffusion:debut').length >= 2, 8000, 250), 'CA6 zapping : diffusion:fin + diffusion:debut de la nouvelle chaine')
 
+  // Autre televiseur pendant la diffusion : l'ancien s'arrete AVANT que le nouveau ne lise.
+  const tAutre = Date.now()
+  const nLireAvant = (await appels('lire')).length
+  await telecommande(page).locator('[data-role="autre-televiseur"]').click()
+  v.ok(await jusqua(async () => (await liste(page).locator('[data-role="appareil"]').count()) === 2, 3000), 'CA2 « Autre téléviseur… » rouvre la liste par-dessus la telecommande')
+  await liste(page).locator('[data-role="appareil"][data-protocole="cast"]').click()
+  v.ok(await jusqua(async () => (await appels('lire')).length > nLireAvant, 5000), 'changement de televiseur : lire() sur le nouveau')
+  const lireAutre = (await appels('lire'))[nLireAvant]
+  const stopAutre = (await appels('commande')).find((a) => a.options.action === 'stop' && a.t >= tAutre)
+  v.ok(lireAutre?.options.appareil === 'cast:chambre' && /\/live\/1301\.m3u8\?cap=hevc,eac3,ac3$/.test(lireAutre?.options.url ?? ''), `changement : Cast, lien HLS (${lireAutre?.options.url})`)
+  v.ok(stopAutre && stopAutre.t <= lireAutre.t, 'CA4 changement : stop de l ancien televiseur AVANT lire() sur le nouveau')
+  v.ok(flux(tAutre).length === 0, `CA4 changement : aucun flux depuis la page (${flux(tAutre).map((r) => r.chemin).join(' ')})`)
+  v.ok(await jusqua(async () => (await texte('telecommande-appareil')) === 'Chromecast chambre', 3000), 'la telecommande nomme le nouveau televiseur')
+
   // CA5 : Arreter = stop, puis reprise locale.
   const tStop = Date.now()
   await telecommande(page).locator('[data-role="arreter-televiseur"]').click()
-  v.ok(await jusqua(async () => (await appels('commande')).some((a) => a.options.action === 'stop'), 3000), 'CA5 Arreter -> commande({ action: stop })')
+  v.ok(await jusqua(async () => (await appels('commande')).some((a) => a.options.action === 'stop' && a.t >= tStop), 3000), 'CA5 Arreter -> commande({ action: stop })')
   v.ok(await jusqua(() => banc.api((r) => r.chemin === '/api/v1/live/1301.m3u8' && r.t >= tStop).length >= 1, 8000), 'CA5 puis la lecture locale reprend (playlist par l adresse normale)')
-  const stop = (await appels('commande')).find((a) => a.options.action === 'stop')
+  const stop = (await appels('commande')).find((a) => a.options.action === 'stop' && a.t >= tStop)
   const reprise = banc.api((r) => r.chemin === '/api/v1/live/1301.m3u8' && r.t >= tStop)[0]
   v.ok(stop && reprise && stop.t <= reprise.t, 'CA4 le televiseur est arrete AVANT que la page ne rouvre le flux')
   v.ok(await jusqua(async () => (await telecommande(page).count()) === 0, 3000), 'la telecommande disparait')
   v.ok(await jusqua(() => evenements().some((e) => e.type === 'diffusion:fin' && e.ressource === '/api/v1/live/1301.m3u8'), 8000, 250), 'CA6 diffusion:fin')
   const fin = evenements().find((e) => e.type === 'diffusion:fin' && e.ressource === '/api/v1/live/1301.m3u8')
   v.ok(fin?.protocole === 'dlna' && typeof fin?.duree === 'number', `CA6 fin : protocole ${fin?.protocole}, duree ${fin?.duree} s`)
+  v.ok(await jusqua(() => evenements().some((e) => e.type === 'diffusion:fin' && e.ressource === '/api/v1/live/1301.m3u8' && e.protocole === 'cast'), 8000, 250), 'CA6 fin sur le second televiseur : protocole cast')
 
   // ==========================================================================
   // B. Film vers le televiseur DLNA : client=natif, t=, deplacements, historique, reprise
@@ -222,13 +237,14 @@ try {
   await page.evaluate(() => { window.__natif.vitesse = 0 })
   banc.serveur.reinit()
   const tFilm = Date.now()
+  const nB = (await appels('lire')).length
   v.ok(await ouvrirListe(), 'liste ouverte (touche C)')
   v.ok(await jusqua(async () => (await liste(page).locator('[data-role="appareil"]').count()) === 2, 3000), 'televiseurs listes')
   await liste(page).locator('[data-role="appareil"][data-protocole="dlna"]').click()
-  v.ok(await jusqua(async () => (await appels('lire')).length >= 3, 5000), 'lire() appele pour le film')
+  v.ok(await jusqua(async () => (await appels('lire')).length > nB, 5000), 'lire() appele pour le film')
   const t = Number(/^client=natif&t=(\d+)$/.exec(liens()[0]?.corps?.parametres ?? '')?.[1])
   v.ok(liens()[0]?.corps?.lecture === '/api/v1/vod/iptva:100' && t >= 5 && t <= 12, `CA3 film DLNA : /api/v1/vod/iptva:100, « ${liens()[0]?.corps?.parametres} » (fichier tel quel, depart au point atteint)`)
-  const lire3 = (await appels('lire'))[2]?.options
+  const lire3 = (await appels('lire'))[nB]?.options
   v.ok(lire3?.type === 'video/x-matroska' && lire3?.direct === false && new RegExp(`/vod/iptva:100\\?client=natif&t=${t}$`).test(lire3?.url ?? ''), `CA3 type du lien (${lire3?.type}), url ${lire3?.url}`)
   // Le televiseur annonce 3 s lues dans SON flux, qui part de t : la telecommande montre t + 3.
   await page.evaluate(() => { window.__natif.position = 3 })
@@ -240,7 +256,7 @@ try {
   await telecommande(page).locator('[data-role="plus-30"]').click()
   v.ok(await jusqua(() => liens().length >= 2, 3000), 'CA5 +30 s sur un flux decale : nouveau lien')
   v.ok(liens()[1]?.corps?.parametres === `client=natif&t=${borne}`, `CA5 depart a la cible bornee (${liens()[1]?.corps?.parametres}, attendu t=${borne})`)
-  v.ok(await jusqua(async () => (await appels('lire')).length >= 4 && (await appels('lire'))[3].options.appareil === 'uuid:lg-salon', 3000), 'CA5 lire() sur le meme televiseur')
+  v.ok(await jusqua(async () => (await appels('lire')).length > nB + 1 && (await appels('lire'))[nB + 1].options.appareil === 'uuid:lg-salon', 3000), 'CA5 lire() sur le meme televiseur')
   await attendre(400)
   // -30 s : retour au debut, fichier tel quel.
   await telecommande(page).locator('[data-role="moins-30"]').click()

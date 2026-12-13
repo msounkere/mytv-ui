@@ -240,7 +240,7 @@ export function creerDiffusionNatif(o: {
     }
     const suivant: DiffusionActive = {
       appareil, cle: entree.cle, serie: entree.serie, titre: entree.nom, direct, lecture, demande,
-      dureeConnue: motif === 'choix' ? (direct ? 0 : untrack(o.dureeLocale)) : motif === 'deplacement' ? (precedent?.dureeConnue ?? 0) : 0,
+      dureeConnue: motif === 'choix' ? (direct ? 0 : untrack(o.dureeLocale)) : precedent?.cle === entree.cle ? precedent.dureeConnue : 0,
       debutMs: motif === 'deplacement' && precedent ? precedent.debutMs : Date.now(),
     }
     if (motif !== 'deplacement') aAvance = false
@@ -272,9 +272,27 @@ export function creerDiffusionNatif(o: {
     if (motif !== 'deplacement') noterDebut(suivant)
   }
 
+  /** Le televiseur lache le flux ; un televiseur muet n'est pas attendu plus de DELAI_STOP_MS. */
+  async function stopper(): Promise<void> {
+    await Promise.race([
+      Promise.resolve().then(() => module().commande({ action: 'stop' })).catch(() => {}),
+      new Promise((r) => setTimeout(r, DELAI_STOP_MS)),
+    ])
+  }
+
   async function choisir(a: Appareil) {
-    if (untrack(actif)) return
     arreterRecherche()
+    const courant = untrack(actif)
+    if (courant) {
+      // Autre televiseur pendant une diffusion : l'ancien s'arrete AVANT que le nouveau ne lise
+      // (une seule connexion), la page n'ouvre toujours rien.
+      if (courant.appareil.id === a.id) return
+      const position = courant.direct ? undefined : untrack(positionCourante)
+      tour++
+      await stopper()
+      await envoyer(a, position, 'zapping')
+      return
+    }
     const position = untrack(o.direct) ? undefined : untrack(o.pointAtteint)
     await envoyer(a, position, 'choix')
   }
@@ -297,10 +315,7 @@ export function creerDiffusionNatif(o: {
     tour++
     clearTimeout(minuteurDeplacement)
     // Le televiseur d'abord : la place chez le fournisseur se libere avant que la page ne la reprenne.
-    await Promise.race([
-      Promise.resolve().then(() => module().commande({ action: 'stop' })).catch(() => {}),
-      new Promise((r) => setTimeout(r, DELAI_STOP_MS)),
-    ])
+    await stopper()
     // Le point atteint SUR LE TELEVISEUR ; s'il n'a rien lu, celui d'ou il devait partir.
     const reprise = a.direct ? undefined : positionFilm(a.demande.decalage, untrack(etat))
     enregistrerPosition(true)

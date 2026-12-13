@@ -24,6 +24,8 @@ export default function Telecommande(props: {
   /** Direct : chaîne précédente / suivante (nouveau lien, même téléviseur). */
   surZapper?: (sens: 1 | -1) => void
   surArreter: () => void
+  /** Ouvre la liste « Lire sur… » pour passer sur un autre téléviseur. */
+  surChangerAppareil?: () => void
 }) {
   const affiche = () => traduireEtat(props.etat)
   const cible = () => (estMobile() ? 44 : 40)
@@ -54,7 +56,7 @@ export default function Telecommande(props: {
       data-role="telecommande"
       aria-label={`Télécommande : ${props.titre} sur ${props.appareil.nom}`}
       style={{
-        position: 'absolute', inset: 0, 'z-index': 7, overflow: 'auto',
+        position: 'absolute', inset: 0, 'z-index': 4, overflow: 'auto',
         display: 'grid', 'align-content': 'center', 'justify-items': 'center', gap: estMobile() ? '6px' : '12px',
         padding: estMobile() ? '8px 12px' : '20px',
         background: 'radial-gradient(circle at 50% 30%, rgba(40,60,90,.55), var(--video) 70%)',
@@ -148,6 +150,16 @@ export default function Telecommande(props: {
         <Icone nom="tv_off" taille={18} />
         Arrêter
       </button>
+      <Show when={props.surChangerAppareil}>
+        <button
+          type="button"
+          data-role="autre-televiseur"
+          onClick={() => props.surChangerAppareil?.()}
+          style={{ 'min-height': '44px', padding: '0 12px', color: ENCRE2, 'font-size': '12px', 'text-decoration': 'underline' }}
+        >
+          Autre téléviseur…
+        </button>
+      </Show>
     </section>
   )
 }
