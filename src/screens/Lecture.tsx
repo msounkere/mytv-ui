@@ -684,6 +684,9 @@ export default function Lecture(props: {
 
     onCleanup(() => {
       clearTimeout(minuteurAttente)
+      // Autre contenu : ni lien signé ni retour au point atteint ne valent plus.
+      lienFilm = null
+      retourRoute = null
       annule = true
       // Zapper pendant la vérification d'un film l'annule : le serveur rend la
       // place dès que le client s'en va.
@@ -711,7 +714,7 @@ export default function Lecture(props: {
   // Miroir de l'élément <video> vers les signaux de la barre de contrôles, et
   // objet de diffusion : branches sur CHAQUE element cree (voir `generation`).
   /** Retour au point atteint après un rechargement de la même source par Safari (voir brancherVideo). */
-  let retourRoute: { src: string; cible: number; jusqua: number } | null = null
+  let retourRoute: { src: string; cible: number } | null = null
   function brancherVideo(el: HTMLVideoElement) {
     video = el
     const lire = () => {
@@ -785,12 +788,14 @@ export default function Lecture(props: {
     // AirPlay pris ou rendu par iOS lui-même (commandes de la vidéo, centre de contrôle, TV
     // qui lâche la route en pause) : Safari RECHARGE la source et repart de zéro (13/12 : film
     // repris au début après une pause, et la reprise sauvegardée écrasée par ce zéro). On garde
-    // le point atteint ; au rechargement de la MÊME source, on y revient.
+    // le point atteint ; au rechargement de la MÊME source, on y revient. Armé UNIQUEMENT par un
+    // changement de route (jamais par une source que l'application pose elle-même). Tant que le
+    // point n'est pas retrouvé, aucune position n'est sauvegardée ; il est relâché quand la
+    // lecture y revient, quand la source change, ou quand l'utilisateur se déplace lui-même.
     let dernierTemps = 0
     let sautVoulu = false
     const suivreTemps = () => {
       const t = el.currentTime
-      if (retourRoute && Date.now() > retourRoute.jusqua) retourRoute = null
       if (retourRoute) {
         if (el.currentSrc !== retourRoute.src) retourRoute = null
         else if (t < retourRoute.cible - 10 && el.seekable.length > 0 && el.seekable.end(el.seekable.length - 1) >= retourRoute.cible) {
@@ -810,7 +815,7 @@ export default function Lecture(props: {
     }
     const armerRetour = () => {
       if (props.entree.type === 'live' || dernierTemps < 10 || !el.currentSrc) return
-      retourRoute = { src: el.currentSrc, cible: dernierTemps, jusqua: Date.now() + 60_000 }
+      retourRoute = { src: el.currentSrc, cible: dernierTemps }
     }
     const auxMetadonnees = () => {
       // Nouvelle source posée par l'application (autre contenu, déplacement par `?t=`) : on repart.
@@ -821,8 +826,7 @@ export default function Lecture(props: {
     }
     let srcSuivie = ''
     const evenements: Array<[string, () => void]> = [
-      ['emptied', armerRetour],
-      ['seeking', () => { if (!retourRoute) sautVoulu = true; else if (Math.abs(el.currentTime - retourRoute.cible) > 10) retourRoute = null }],
+      ['seeking', () => { if (!retourRoute) sautVoulu = true; else if (Math.abs(el.currentTime - retourRoute.cible) > 10) { retourRoute = null; sautVoulu = true } }],
       ['loadedmetadata', auxMetadonnees], ['canplay', suivreTemps], ['timeupdate', suivreTemps],
       ['play', () => { poserEnPause(false); lire() }],
       ['ended', alaFin],
@@ -887,9 +891,9 @@ export default function Lecture(props: {
       if (cleTerminee === cle) return
       // Rien n'a encore ete lu de ce contenu (essais rates) : ne pas ecraser la reprise.
       if (!aAvance) return
-      // Film rechargé par un changement de route AirPlay, pas encore ramené au point atteint.
-      // (Après un détachement, `currentSrc` est vide : la sauvegarde de sortie passe.)
-      if (retourRoute && video.currentSrc === retourRoute.src && Date.now() < retourRoute.jusqua) return
+      // Film rechargé par un changement de route AirPlay, pas encore ramené au point atteint :
+      // la position lue est celle du rechargement (proche de zéro), pas celle de l'utilisateur.
+      if (retourRoute && video.currentSrc === retourRoute.src) return
       // Le décalage du dernier `?t=` est compris dans `position()` : sans lui,
       // reprendre un film déplacé le ramènerait au début.
       const d = duree()
@@ -1127,7 +1131,6 @@ export default function Lecture(props: {
    * mémorise le décalage demandé, et c'est lui qui recale tout l'affichage —
    * barre de progression, temps restant, position de reprise.
    */
-  let tourDeplacement = 0
   function allerA(cible: number) {
     // Sans duree connue (remux sans `X-Mytv-Duree`), on ne plafonne pas : voir bornerPosition.
     let borne = bornerPosition(cible, duree())
@@ -1151,14 +1154,13 @@ export default function Lecture(props: {
     poserChargement(true)
     poserImageDisponible(false)
     // L'écouteur d'erreur posé par `attacher` reste en place : seule la source
-    // change, et le flux précédent est fermé par le navigateur lui-même.
-    const tour = ++tourDeplacement
-    void sourceAirPlay(urlSourceVod(p!, borne)).then((url) => {
-      if (tour !== tourDeplacement) return // un déplacement plus récent l'emporte
-      video.src = url
-      void video.play().catch(() => {
-        /* lecture différée jusqu'au geste de l'utilisateur */
-      })
+    // change, et le flux précédent est fermé par le navigateur lui-même. Synchrone : rien
+    // n'est attendu entre le geste et la nouvelle source (ni ancienne source qui continue,
+    // ni source posée après que l'utilisateur est parti).
+    retourRoute = null
+    video.src = adresseSignee(urlSourceVod(p!, borne))
+    void video.play().catch(() => {
+      /* lecture différée jusqu'au geste de l'utilisateur */
     })
   }
 
@@ -1171,14 +1173,29 @@ export default function Lecture(props: {
    * Le lien porte la même session (même bail) ; en cas d'échec on garde l'adresse à cookie.
    */
   async function sourceAirPlay(url: string): Promise<string> {
-    if (!lecteurApple(video) || typeof (video as { webkitShowPlaybackTargetPicker?: unknown }).webkitShowPlaybackTargetPicker !== 'function') return url
+    lienFilm = null
+    if (!airplayNatif()) return url
     const d = decouperPourLien(url)
     if (!d) return url
     try {
-      return (await demanderLien(d.lecture, d.parametres)).url
+      const signee = (await demanderLien(d.lecture, d.parametres)).url
+      lienFilm = { lecture: d.lecture, base: signee.split('?', 1)[0]! }
+      return signee
     } catch {
       return url
     }
+  }
+  /** Lien signé du film en cours (chemin sous /cast/<jeton>/), pour les déplacements. */
+  let lienFilm: { lecture: string; base: string } | null = null
+  /**
+   * Adresse d'un déplacement : le jeton désigne le CONTENU (pas la position), le même lien
+   * signé sert donc avec un autre `?t=` — sans aller-retour au serveur. Sans lien connu pour
+   * ce contenu (autre navigateur, échec de signature), l'adresse à cookie.
+   */
+  function adresseSignee(url: string): string {
+    const d = decouperPourLien(url)
+    if (!lienFilm || !d || d.lecture !== lienFilm.lecture) return url
+    return d.parametres ? `${lienFilm.base}?${d.parametres}` : lienFilm.base
   }
 
   let minuteurDeplacement: ReturnType<typeof setTimeout> | undefined

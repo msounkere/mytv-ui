@@ -166,8 +166,20 @@ const jetonDe = (url) => /\/api\/v1\/cast\/([^/]+)\//.exec(url ?? '')?.[1]
     await page.evaluate(() => { const el = document.querySelector('video'); el.currentTime = 15 })
     v.ok(await jusqua(() => page.evaluate(() => document.querySelector('video').currentTime >= 14.5), 5000), 'position a 15 s')
     await attendre(500)
+    // Sans changement de route, un rechargement n'arme rien (l'application pose ses propres sources).
+    await page.evaluate(() => { const el = document.querySelector('video'); el.src = el.currentSrc })
+    await page.waitForFunction(() => document.querySelector('video')?.readyState >= 1, null, { timeout: 10_000 }).catch(() => {})
+    await attendre(800)
+    v.ok(await page.evaluate(() => document.querySelector('video').currentTime < 5), 'rechargement sans changement de route : pas de retour force')
+    await page.evaluate(() => { document.querySelector('video').currentTime = 15 })
+    v.ok(await jusqua(() => page.evaluate(() => document.querySelector('video').currentTime >= 14.5), 5000), 'de nouveau a 15 s')
+    await attendre(500)
+    // La route passe au televiseur hors du bouton (centre de controle), puis Safari recharge la MEME source.
+    await page.evaluate(() => { const el = document.querySelector('video'); el.remote.state = 'connected'; el.remote.dispatchEvent(new Event('connect')) })
+    await attendre(300)
     await page.evaluate(() => { const el = document.querySelector('video'); el.src = el.currentSrc })
     v.ok(await jusqua(() => page.evaluate(() => { const el = document.querySelector('video'); return el.readyState >= 1 && el.currentTime >= 13 }), 10_000), `revenu au point atteint apres le rechargement (${await page.evaluate(() => document.querySelector('video').currentTime.toFixed(1))} s)`)
+    await page.evaluate(() => { const el = document.querySelector('video'); el.remote.state = 'disconnected'; el.remote.dispatchEvent(new Event('disconnect')) })
 
     v.ok(banc.externes.length === 0, `aucune requete hors 127.0.0.1 (${banc.externes.length})`)
     v.info(`erreurs de page : ${banc.erreursPage.length}`)
