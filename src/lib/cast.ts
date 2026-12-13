@@ -228,6 +228,23 @@ export function lectureADiffuser(lecture: string, opts: { airplay: boolean; fich
   return `${chemin}/hls/index.m3u8`
 }
 
+/**
+ * Adresse de lecture d'un film decoupee pour `demanderLien` : le chemin (`/api/v1/vod/<id>`
+ * ou sa playlist HLS) et les seuls parametres qu'un lien signe peut porter (cap, qualite,
+ * forcer, t), recopies en clair. `null` si l'adresse n'est pas signable telle quelle : on
+ * garde alors l'adresse a cookie.
+ */
+export function decouperPourLien(url: string): { lecture: string; parametres: string } | null {
+  const [chemin = '', requete = ''] = url.split('?', 2)
+  if (!/^\/api\/v1\/vod\/[^/?#]+(\/hls\/index\.m3u8)?$/.test(chemin)) return null
+  const morceaux: string[] = []
+  for (const [cle, valeur] of new URLSearchParams(requete)) {
+    if (!['cap', 'qualite', 'forcer', 't'].includes(cle) || !/^[A-Za-z0-9_.,:-]*$/.test(valeur)) return null
+    morceaux.push(`${cle}=${valeur}`)
+  }
+  return { lecture: chemin, parametres: morceaux.join('&') }
+}
+
 /** Le chemin signe est bien l'une des deux formes du contrat (rien d'autre n'est donne a un appareil). */
 export function lienValide(url: unknown): url is string {
   return typeof url === 'string' && /^\/api\/v1\/cast\/[A-Za-z0-9_.~-]+\/(live\/[A-Za-z0-9_-]+\.m3u8|vod\/[^/?#]+(\/hls\/index\.m3u8)?)(\?[^#]*)?$/.test(url)

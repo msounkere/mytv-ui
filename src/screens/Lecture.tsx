@@ -41,7 +41,7 @@ import {
 } from '../lib/modes-direct'
 import { noterOuverture, noterPosition, estFavori, basculerFavori } from '../lib/preferences'
 import {
-  creerDiffusion, demanderLien, detailsDiffusion, diffusionResoutLeCodec, lienAbsolu, parametresDiffusion, avecPosition,
+  creerDiffusion, decouperPourLien, demanderLien, detailsDiffusion, diffusionResoutLeCodec, lienAbsolu, parametresDiffusion, avecPosition,
   preparerDiffusion, reglagesTeleviseur, lectureADiffuser, type Diffusion, type EtatDiffusion,
 } from '../lib/cast'
 import type { EtatLien } from '../components/DialogueDiffusion'
@@ -655,7 +655,8 @@ export default function Lecture(props: {
         const source =
           p.genre === 'live'
             ? ({ kind: 'hls', url: p.url, chaine: p.chaine } as const)
-            : ({ kind: 'fichier', url: p.url } as const)
+            : ({ kind: 'fichier', url: await sourceAirPlay(p.url) } as const)
+        if (annule) return
         attache = await attacher(video, source, traiterErreur, {
           forcer: forcage,
           capacites: cap,
@@ -1040,6 +1041,7 @@ export default function Lecture(props: {
    * mémorise le décalage demandé, et c'est lui qui recale tout l'affichage —
    * barre de progression, temps restant, position de reprise.
    */
+  let tourDeplacement = 0
   function allerA(cible: number) {
     // Sans duree connue (remux sans `X-Mytv-Duree`), on ne plafonne pas : voir bornerPosition.
     let borne = bornerPosition(cible, duree())
@@ -1064,10 +1066,33 @@ export default function Lecture(props: {
     poserImageDisponible(false)
     // L'écouteur d'erreur posé par `attacher` reste en place : seule la source
     // change, et le flux précédent est fermé par le navigateur lui-même.
-    video.src = urlSourceVod(p!, borne)
-    void video.play().catch(() => {
-      /* lecture différée jusqu'au geste de l'utilisateur */
+    const tour = ++tourDeplacement
+    void sourceAirPlay(urlSourceVod(p!, borne)).then((url) => {
+      if (tour !== tourDeplacement) return // un déplacement plus récent l'emporte
+      video.src = url
+      void video.play().catch(() => {
+        /* lecture différée jusqu'au geste de l'utilisateur */
+      })
     })
+  }
+
+  /**
+   * iPhone, iPad, Mac (Safari) : un film est TOUJOURS lu par un lien signé. AirPlay peut
+   * passer au téléviseur à tout moment (bouton Diffuser, commandes de la vidéo, centre de
+   * contrôle, film suivant lancé pendant la diffusion) ; il lui remet alors l'adresse en
+   * cours. Une adresse à cookie y est refusée (401) et iOS relaie le flux par le téléphone,
+   * qui coupe dès qu'il se met en veille (13/12 : 119 segments refusés à la TV, arrêt net).
+   * Le lien porte la même session (même bail) ; en cas d'échec on garde l'adresse à cookie.
+   */
+  async function sourceAirPlay(url: string): Promise<string> {
+    if (!lecteurApple(video) || typeof (video as { webkitShowPlaybackTargetPicker?: unknown }).webkitShowPlaybackTargetPicker !== 'function') return url
+    const d = decouperPourLien(url)
+    if (!d) return url
+    try {
+      return (await demanderLien(d.lecture, d.parametres)).url
+    } catch {
+      return url
+    }
   }
 
   let minuteurDeplacement: ReturnType<typeof setTimeout> | undefined

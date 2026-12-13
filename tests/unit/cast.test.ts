@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  capacitesTeleviseur, demanderLien, detailsDiffusion, libelleExpiration, lienAbsolu, lienValide, lireReglageTeleviseur,
+  capacitesTeleviseur, decouperPourLien, demanderLien, detailsDiffusion, libelleExpiration, lienAbsolu, lienValide, lireReglageTeleviseur,
   parametresDiffusion,
   avecPosition,
 } from '../../src/lib/cast'
@@ -93,4 +93,17 @@ test('CA5 : t= ajoute pour un film a la position atteinte, jamais pour le direct
   assert.equal(avecPosition('cap=hevc,eac3,ac3', undefined), 'cap=hevc,eac3,ac3')
   assert.equal(avecPosition('cap=hevc,eac3,ac3', 0.4), 'cap=hevc,eac3,ac3')
   assert.equal(avecPosition('cap=hevc,eac3,ac3', NaN), 'cap=hevc,eac3,ac3')
+})
+
+test('decouperPourLien : film et playlist HLS signables, parametres recopies en clair', () => {
+  assert.deepEqual(decouperPourLien('/api/v1/vod/iptva:1420095.mkv/hls/index.m3u8?cap=hevc,eac3,ac3'), {
+    lecture: '/api/v1/vod/iptva:1420095.mkv/hls/index.m3u8', parametres: 'cap=hevc,eac3,ac3',
+  })
+  assert.deepEqual(decouperPourLien('/api/v1/vod/iptva:5521?cap=hevc%2Ceac3&t=125.000&qualite=eco'), {
+    lecture: '/api/v1/vod/iptva:5521', parametres: 'cap=hevc,eac3&t=125.000&qualite=eco',
+  })
+  assert.deepEqual(decouperPourLien('/api/v1/vod/iptva:5521'), { lecture: '/api/v1/vod/iptva:5521', parametres: '' })
+  assert.equal(decouperPourLien('/api/v1/live/845410.m3u8'), null, 'le direct reste a cookie')
+  assert.equal(decouperPourLien('/api/v1/vod/iptva:5521?autre=1'), null, 'parametre inconnu du serveur')
+  assert.equal(decouperPourLien('/api/v1/vod/iptva:5521?cap=a%26b'), null, 'caractere refuse par le serveur')
 })
