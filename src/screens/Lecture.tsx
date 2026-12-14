@@ -1885,7 +1885,11 @@ export default function Lecture(props: {
               basPx={HAUTEUR_CONTROLES[direct() ? 'live' : 'vod'] + 16}
               surRechercher={natif!.lancerRecherche}
               surArreterRecherche={natif!.arreterRecherche}
-              surChoisir={(a) => void natif!.choisir(a)}
+              surChoisir={(a) => {
+                // Changement de téléviseur : la liste se ferme (au premier choix, c'est la coupure locale qui la ferme).
+                if (natif!.actif()) calques.poserDiffusionOuverte(false)
+                void natif!.choisir(a)
+              }}
               surFermer={() => calques.poserDiffusionOuverte(false)}
             />
           </Show>

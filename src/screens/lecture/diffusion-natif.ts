@@ -123,6 +123,11 @@ export function creerDiffusionNatif(o: {
   function surEtat(e: EtatAppareil) {
     const a = untrack(actif)
     if (!a || !e || e.appareil !== a.appareil.id) return
+    // Un televiseur qui s'arrete (Cast IDLE) annonce souvent la position 0, ou rien : la derniere
+    // position connue reste, sinon le point de reprise retomberait au debut du lien.
+    const avant = untrack(etat)
+    if ((e.etat === 'arret' || e.position === undefined) && !((e.position ?? 0) > 0) && (avant?.position ?? 0) > 0)
+      e = { ...e, position: avant!.position }
     poserEtat(e)
     if (e.volume !== undefined) poserVolumeVise(undefined)
     if (a.direct) return
@@ -205,7 +210,7 @@ export function creerDiffusionNatif(o: {
    * Demande le lien de l'entree COURANTE pour `appareil` puis `lire`. `position` :
    * point de depart d'un film. La lecture locale est coupee entre les deux.
    */
-  async function envoyer(appareil: Appareil, position: number | undefined, motif: 'choix' | 'zapping' | 'deplacement'): Promise<void> {
+  async function envoyer(appareil: Appareil, position: number | undefined, motif: 'choix' | 'zapping' | 'deplacement'): Promise<boolean> {
     const entree = untrack(o.entree)
     const direct = untrack(o.direct)
     const lecture = untrack(o.lecture)
@@ -216,20 +221,20 @@ export function creerDiffusionNatif(o: {
     if (!demande) {
       o.notifier('Ce programme ne se diffuse pas sur un téléviseur', 'limite')
       if (precedent) await arreter()
-      return
+      return false
     }
     const n = ++tour
     let lien
     try {
       lien = await demanderLien(demande.lecture, demande.parametres)
     } catch (e) {
-      if (n !== tour) return
+      if (n !== tour) return true
       o.notifier(`Lien de diffusion refusé : ${versErreurLecteur(e).message}`, 'erreur')
-      return
+      return false
     }
-    if (n !== tour) return
+    if (n !== tour) return true
     await brancher()
-    if (n !== tour) return
+    if (n !== tour) return true
 
     // Un SEUL flux : la lecture locale est coupee et detachee AVANT que le televiseur ne lise.
     if (!precedent) o.couperLocal()
@@ -257,19 +262,24 @@ export function creerDiffusionNatif(o: {
         // Le point de depart d'un film est deja dans le lien (`t=`) : le redonner ici le doublerait.
       })
     } catch (e) {
-      if (n !== tour) return
+      if (n !== tour) return true
       const code = codeRefus(e)
       noter('diffusion:echec', { protocole: appareil.protocole, code: code ?? 'inconnu' })
       o.notifier(messageRefus(code, (e as Error)?.message), 'erreur')
       // Un deplacement rate clot la diffusion commencee (son debut est note).
       if (motif === 'deplacement') noterFin(suivant)
+      // Le televiseur peut encore lire l'ancien lien (deplacement, zapping) : il le lache avant
+      // que la page ne reprenne la place chez le fournisseur.
+      if (precedent) await stopper()
+      if (n !== tour) return true
       // Retour a la lecture locale, la ou l'on en etait.
       finir(direct ? undefined : position)
-      return
+      return true
     }
-    if (n !== tour) return
+    if (n !== tour) return true
     poserVisee(null)
     if (motif !== 'deplacement') noterDebut(suivant)
+    return true
   }
 
   /** Le televiseur lache le flux ; un televiseur muet n'est pas attendu plus de DELAI_STOP_MS. */
@@ -290,7 +300,13 @@ export function creerDiffusionNatif(o: {
       const position = courant.direct ? undefined : untrack(positionCourante)
       tour++
       await stopper()
-      await envoyer(a, position, 'zapping')
+      // Lien refuse : l'ancien televiseur est deja arrete, la telecommande ne pilote plus
+      // rien ; la lecture reprend ici plutot que de rester figee.
+      if (!(await envoyer(a, position, 'zapping')) && untrack(actif) === courant) {
+        enregistrerPosition(true)
+        noterFin(courant)
+        finir(position)
+      }
       return
     }
     const position = untrack(o.direct) ? undefined : untrack(o.pointAtteint)

@@ -62,7 +62,11 @@ function fauxNatif() {
       if (o.action === 'pause') n.etat = 'pause'
       else if (o.action === 'lecture') n.etat = 'lecture'
       else if (o.action === 'aller') n.position = o.position
-      else if (o.action === 'stop') { n.etat = 'arret'; tic(); n.appareil = null; clearInterval(minuteur) }
+      else if (o.action === 'stop') {
+        // Comme un Chromecast : l'arret est annonce AVANT la reponse, position remise a 0.
+        n.etat = 'arret'; n.position = 0; clearInterval(minuteur)
+        return new Promise((r) => setTimeout(() => { tic(); n.appareil = null; r() }, 20))
+      }
       return Promise.resolve()
     },
     volume(o) { n.volume = o.niveau; return Promise.resolve() },
@@ -202,6 +206,7 @@ try {
   v.ok(stopAutre && stopAutre.t <= lireAutre.t, 'CA4 changement : stop de l ancien televiseur AVANT lire() sur le nouveau')
   v.ok(flux(tAutre).length === 0, `CA4 changement : aucun flux depuis la page (${flux(tAutre).map((r) => r.chemin).join(' ')})`)
   v.ok(await jusqua(async () => (await texte('telecommande-appareil')) === 'Chromecast chambre', 3000), 'la telecommande nomme le nouveau televiseur')
+  v.ok(await jusqua(async () => (await liste(page).count()) === 0, 3000), 'changement de televiseur : la liste se ferme')
 
   // CA5 : Arreter = stop, puis reprise locale.
   const tStop = Date.now()
@@ -216,6 +221,22 @@ try {
   const fin = evenements().find((e) => e.type === 'diffusion:fin' && e.ressource === '/api/v1/live/1301.m3u8')
   v.ok(fin?.protocole === 'dlna' && typeof fin?.duree === 'number', `CA6 fin : protocole ${fin?.protocole}, duree ${fin?.duree} s`)
   v.ok(await jusqua(() => evenements().some((e) => e.type === 'diffusion:fin' && e.ressource === '/api/v1/live/1301.m3u8' && e.protocole === 'cast'), 8000, 250), 'CA6 fin sur le second televiseur : protocole cast')
+
+  // Changement de televiseur dont le lien est refuse : l'ancien est arrete, la lecture reprend ici
+  // (pas de telecommande figee sur un televiseur eteint).
+  v.ok(await ouvrirListe(), 'liste ouverte (changement refuse)')
+  await jusqua(async () => (await liste(page).locator('[data-role="appareil"]').count()) === 2, 3000)
+  await liste(page).locator('[data-role="appareil"][data-protocole="cast"]').click()
+  v.ok(await jusqua(async () => (await texte('telecommande-appareil')) === 'Chromecast chambre', 5000), 'diffusion Cast en cours')
+  await page.route('**/api/v1/cast/lien', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"code":"occupe","message":"occupe"}' }))
+  const tRefus = Date.now()
+  await telecommande(page).locator('[data-role="autre-televiseur"]').click()
+  await jusqua(async () => (await liste(page).locator('[data-role="appareil"]').count()) === 2, 3000)
+  await liste(page).locator('[data-role="appareil"][data-protocole="dlna"]').click()
+  v.ok(await jusqua(async () => (await telecommande(page).count()) === 0, 8000), 'changement refuse : plus de telecommande')
+  v.ok(await jusqua(() => banc.api((r) => r.chemin === '/api/v1/live/1301.m3u8' && r.t >= tRefus).length >= 1, 8000), 'changement refuse : la lecture locale reprend')
+  v.ok((await appels('commande')).some((a) => a.options.action === 'stop' && a.t >= tRefus), 'changement refuse : l ancien televiseur est arrete')
+  await page.unroute('**/api/v1/cast/lien')
 
   // ==========================================================================
   // B. Film vers le televiseur DLNA : client=natif, t=, deplacements, historique, reprise
@@ -276,6 +297,8 @@ try {
   const tStop2 = Date.now()
   await telecommande(page).locator('[data-role="arreter-televiseur"]').click()
   v.ok(await jusqua(() => banc.api((r) => r.chemin === '/api/v1/vod/iptva:100' && r.methode === 'GET' && r.t >= tStop2).length >= 1, 8000), 'CA5 Arreter : le film est rouvert localement')
+  // Le televiseur annonce 0 en s'arretant : la position notee reste celle atteinte.
+  v.ok((await page.evaluate(() => window.harnais.reprise('vod:100')))?.position >= 5.5, `arret a 0 : la position notee reste (${JSON.stringify(await page.evaluate(() => window.harnais.reprise('vod:100')))})`)
   v.ok(await jusqua(() => page.evaluate(() => document.querySelector('video').currentTime >= 5.5), 10_000), `CA5 reprise locale a la position atteinte sur le televiseur (${await page.evaluate(() => document.querySelector('video').currentTime.toFixed(1))} s, attendu 6)`)
 
   // ==========================================================================
