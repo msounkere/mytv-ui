@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   capacitesTeleviseur, decouperPourLien, demanderLien, detailsDiffusion, libelleExpiration, lienAbsolu, lienValide, lireReglageTeleviseur,
-  parametresDiffusion,
+  parametresDiffusion, phaseDiffusion,
   avecPosition,
 } from '../../src/lib/cast'
 import { origineLocale } from '../../src/sonde-debit'
@@ -106,4 +106,17 @@ test('decouperPourLien : film et playlist HLS signables, parametres recopies en 
   assert.equal(decouperPourLien('/api/v1/live/845410.m3u8'), null, 'le direct reste a cookie')
   assert.equal(decouperPourLien('/api/v1/vod/iptva:5521?autre=1'), null, 'parametre inconnu du serveur')
   assert.equal(decouperPourLien('/api/v1/vod/iptva:5521?cap=a%26b'), null, 'caractere refuse par le serveur')
+})
+
+test('ecran de diffusion : choix, preparation (tampon du televiseur), puis lecture ou pause', () => {
+  // Selecteur ouvert ou referme sans choix : aucun appareil n'a la main.
+  assert.equal(phaseDiffusion('prete', false, true), 'choix')
+  assert.equal(phaseDiffusion('indisponible', true, false), 'choix')
+  // Chrome : connexion en cours.
+  assert.equal(phaseDiffusion('connexion', false, true), 'preparation')
+  // Le televiseur a la main mais sa lecture n'avance pas encore (pause ou non).
+  assert.equal(phaseDiffusion('diffusion', false, false), 'preparation')
+  assert.equal(phaseDiffusion('diffusion', false, true), 'preparation')
+  assert.equal(phaseDiffusion('diffusion', true, false), 'lecture')
+  assert.equal(phaseDiffusion('diffusion', true, true), 'pause')
 })

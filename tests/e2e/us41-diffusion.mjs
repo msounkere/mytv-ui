@@ -29,6 +29,8 @@ function fauxRemote() {
       r.cancelWatchAvailability = () => Promise.resolve()
       r.prompt = () => {
         window.__cast.prompts += 1
+        // Selecteur referme sans choisir d'appareil.
+        if (window.__cast.refuser) return Promise.resolve()
         if (r.state === 'connected') {
           r.state = 'disconnected'
           r.dispatchEvent(new Event('disconnect'))
@@ -63,6 +65,7 @@ const ouvrirDialogue = async (page) => {
   await page.keyboard.press('c')
   return jusqua(async () => (await dialogue(page).count()) > 0, 3000)
 }
+const ecran = (page) => page.locator('[data-role="ecran-diffusion"]')
 const jetonDe = (url) => /\/api\/v1\/cast\/([^/]+)\//.exec(url ?? '')?.[1]
 
 // ============================================================================
@@ -104,7 +107,11 @@ const jetonDe = (url) => /\/api\/v1\/cast\/([^/]+)\//.exec(url ?? '')?.[1]
     const jeton1 = jetonDe(c1.sources[0])
     v.ok(/^\/api\/v1\/cast\/[^/]+\/live\/1001\.m3u8\?cap=hevc,eac3,ac3$/.test(c1.sources[0] ?? ''), `source de l'element au choix = lien signe (${c1.sources[0]})`)
     v.ok(c1.preload[0] === 'none', `preload="${c1.preload[0]}" pose avant la source signee`)
-    v.ok(await jusqua(async () => (await dialogue(page).locator('[data-role="arreter-diffusion"]').count()) > 0, 5000), 'etat « diffusion » : le panneau propose « Arrêter la diffusion »')
+    // Appareil choisi : le panneau se ferme, l'ecran de diffusion dit ou en est le televiseur
+    // (le faux appareil ne lit rien : il reste « prepare la lecture »).
+    v.ok(await jusqua(async () => (await ecran(page).getAttribute('data-phase').catch(() => null)) === 'preparation', 5000), 'etat « diffusion » : ecran de diffusion, phase preparation')
+    v.ok(await jusqua(async () => (await dialogue(page).count()) === 0, 3000), 'le panneau se ferme une fois l appareil choisi')
+    v.ok(/prépare la lecture/.test(await ecran(page).locator('[data-role="diffusion-phase"]').innerText()), 'texte « Le téléviseur prépare la lecture… »')
     await attendre(2500)
     v.ok(liens().length === 1, `UNE demande de lien (${liens().length})`)
     v.ok(fluxSignes().length === 0, `AUCUNE requete du flux signe depuis le navigateur (${fluxSignes().length})`)
@@ -121,14 +128,18 @@ const jetonDe = (url) => /\/api\/v1\/cast\/([^/]+)\//.exec(url ?? '')?.[1]
 
     // --- 2. Arret : retour a la lecture locale par l'adresse normale ---------------------------
     console.log('A2. arret de la diffusion : reprise locale (CA5)')
-    await dialogue(page).locator('[data-role="arreter-diffusion"]').click()
+    await ecran(page).locator('[data-role="ecran-diffusion-arreter"]').click()
     v.ok(await jusqua(() => banc.api((r) => r.chemin === '/api/v1/live/1001.m3u8' && r.t > tClic).length >= 1, 8000), 'la playlist est redemandee par l adresse normale')
+    v.ok(await jusqua(async () => (await ecran(page).count()) === 0, 3000), 'l ecran de diffusion disparait')
     v.ok(await jusqua(() => segments1001().some((r) => r.t > tClic), 15_000), 'puis les segments : la lecture locale a repris')
     v.ok(await jusqua(() => evenements().some((e) => e.type === 'diffusion:fin'), 8000, 250), 'telemetrie : diffusion:fin')
     const fin = evenements().find((e) => e.type === 'diffusion:fin')
     v.ok(fin?.ressource === '/api/v1/live/1001.m3u8' && typeof fin?.duree === 'number' && fin.duree >= 0 && fin?.navigateur === NAVIGATEUR_ATTENDU, `fin : ressource ${fin?.ressource}, duree ${fin?.duree} s, navigateur ${fin?.navigateur}`)
     v.ok(!evenements().some((e) => JSON.stringify(e).includes(jeton1)), 'toujours aucun jeton dans la telemetrie')
+    v.ok(await ouvrirDialogue(page), 'panneau rouvert')
     v.ok(await jusqua(async () => (await dialogue(page).locator('[data-role="diffuser"]').count()) > 0, 3000), 'le panneau repropose « Choisir un appareil »')
+    await page.keyboard.press('Escape')
+    await jusqua(async () => (await dialogue(page).count()) === 0, 2000)
     v.ok(fluxSignes().length === 0, 'le navigateur n a jamais demande le flux signe')
 
     // --- 3. Film : position conservee a l'arret ---------------------------------------------
@@ -154,10 +165,10 @@ const jetonDe = (url) => /\/api\/v1\/cast\/([^/]+)\//.exec(url ?? '')?.[1]
     v.ok(await jusqua(async () => (await cast()).prompts >= 3, 5000), 'selecteur natif ouvert')
     const c3 = await cast()
     v.ok(/^\/api\/v1\/cast\/[^/]+\/vod\/iptva:100\?cap=hevc,eac3,ac3(&t=\d+)?$/.test(c3.sources[1] ?? ''), `source signee du film (${c3.sources[1]})`)
-    v.ok(await jusqua(async () => (await dialogue(page).locator('[data-role="arreter-diffusion"]').count()) > 0, 5000), 'diffusion en cours')
+    v.ok(await jusqua(async () => (await ecran(page).getAttribute('data-phase').catch(() => null)) === 'preparation', 5000), 'diffusion en cours')
     await attendre(1500)
     v.ok(fluxSignes().length === 0 && fluxLocal().filter((r) => r.t >= tClic3).length === 0, 'aucune requete de flux (signe ou local) depuis « Diffuser »')
-    await dialogue(page).locator('[data-role="arreter-diffusion"]').click()
+    await ecran(page).locator('[data-role="ecran-diffusion-arreter"]').click()
     v.ok(await jusqua(() => banc.api((r) => r.chemin === '/api/v1/vod/iptva:100' && r.methode === 'GET' && r.t > tClic3).length >= 1, 8000), 'le film est rouvert par l adresse normale')
     v.ok(await jusqua(() => page.evaluate(() => document.querySelector('video').currentTime >= 7.5), 10_000), `reprise au point atteint (${await page.evaluate(() => document.querySelector('video').currentTime.toFixed(1))} s, marge de reprise 2 s)`)
 
@@ -180,6 +191,17 @@ const jetonDe = (url) => /\/api\/v1\/cast\/([^/]+)\//.exec(url ?? '')?.[1]
     await page.evaluate(() => { const el = document.querySelector('video'); el.src = el.currentSrc })
     v.ok(await jusqua(() => page.evaluate(() => { const el = document.querySelector('video'); return el.readyState >= 1 && el.currentTime >= 13 }), 10_000), `revenu au point atteint apres le rechargement (${await page.evaluate(() => document.querySelector('video').currentTime.toFixed(1))} s)`)
     await page.evaluate(() => { const el = document.querySelector('video'); el.remote.state = 'disconnected'; el.remote.dispatchEvent(new Event('disconnect')) })
+
+    // --- 5. Selecteur referme sans choix : la lecture reprend ici, rien ne reste a l'ecran ----
+    console.log('A5. choix annule : retour local, pas d ecran de diffusion')
+    await attendre(500)
+    await page.evaluate(() => { window.__cast.refuser = true })
+    banc.serveur.reinit()
+    const tClic5 = Date.now()
+    v.ok(await ouvrirDialogue(page), 'panneau ouvert')
+    await dialogue(page).locator('[data-role="diffuser"]').click()
+    v.ok(await jusqua(() => banc.api((r) => r.chemin === '/api/v1/vod/iptva:100' && r.methode === 'GET' && r.t > tClic5).length >= 1, 8000), 'choix annule : le film est rouvert ici')
+    v.ok(await jusqua(async () => (await ecran(page).count()) === 0, 3000), 'choix annule : pas d ecran de diffusion')
 
     v.ok(banc.externes.length === 0, `aucune requete hors 127.0.0.1 (${banc.externes.length})`)
     v.info(`erreurs de page : ${banc.erreursPage.length}`)

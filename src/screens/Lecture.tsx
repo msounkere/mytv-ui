@@ -7,6 +7,7 @@ import ControlesLecteur, { ENCRE, ENCRE2, type BoutonControle } from '../compone
 import ListeZapping from '../components/ListeZapping'
 import ErreurLecture, { type ActionErreur } from '../components/ErreurLecture'
 import DialogueDiffusion from '../components/DialogueDiffusion'
+import EcranDiffusion from '../components/EcranDiffusion'
 import BandeauChaine from '../components/BandeauChaine'
 import MiniGuide from '../components/MiniGuide'
 import ProgrammesChaine from '../components/ProgrammesChaine'
@@ -42,7 +43,7 @@ import {
 import { noterOuverture, noterPosition, estFavori, basculerFavori } from '../lib/preferences'
 import {
   creerDiffusion, decouperPourLien, demanderLien, detailsDiffusion, diffusionResoutLeCodec, lienAbsolu, parametresDiffusion, avecPosition,
-  preparerDiffusion, reglagesTeleviseur, lectureADiffuser, type Diffusion, type EtatDiffusion,
+  phaseDiffusion, preparerDiffusion, reglagesTeleviseur, lectureADiffuser, type Diffusion, type EtatDiffusion,
 } from '../lib/cast'
 import type { EtatLien } from '../components/DialogueDiffusion'
 import DialogueTeleviseurs from '../components/DialogueTeleviseurs'
@@ -988,13 +989,21 @@ export default function Lecture(props: {
     video.src = lien.url
     // Dans le geste : rien n'a été attendu depuis le toucher.
     void diffusion.choisir().catch(() => {})
+    // Le sélecteur d'Apple prend la main : notre panneau n'a plus rien à dire, l'écran de
+    // diffusion le remplace (sinon il restait ouvert derrière, à fermer à la main).
+    calques.poserDiffusionOuverte(false)
     // Pas de retour automatique a la lecture locale : l'iPhone ne previent pas toujours que la
     // TV est choisie (13/12 : un minuteur d'une minute a repris la lecture locale en pleine
     // diffusion, la TV a perdu son lien). Le retour se fait par « Arrêter la diffusion ».
   }
 
   async function diffuser() {
-    if (diffusionEnCours()) return
+    if (diffusionEnCours()) {
+      // Lecture locale coupée mais aucun appareil n'a la main (sélecteur refermé sans choix) :
+      // le bouton rouvre le sélecteur au lieu de ne rien faire.
+      if (etatDiffusion() === 'prete') rechoisir()
+      return
+    }
     // App Android : la liste des téléviseurs du module natif (US-50).
     if (natif) return calques.poserDiffusionOuverte(true)
     if (airplayNatif()) {
@@ -1011,6 +1020,7 @@ export default function Lecture(props: {
     }
     // Coupe le flux local (l'effet de source se retire) sans rendre la place :
     // le téléviseur reprend le MÊME bail, comme s'il était cette session.
+    choixEnCours = true
     poserDiffusionEnCours(true)
     annulerFinDifferee()
     poserImageDisponible(false)
@@ -1020,14 +1030,69 @@ export default function Lecture(props: {
     // appareils se déclarent sur CETTE source avant d'ouvrir le sélecteur.
     const pret = await preparerDiffusion(video, lien.url)
     if (!pret) {
+      choixEnCours = false
       notifier('Aucun appareil de diffusion ne répond', 'limite')
       await terminerDiffusion()
       return
     }
     await diffusion.choisir().catch(() => {})
+    choixEnCours = false
     // Sélecteur refermé sans appareil : rien à attendre, on rouvre ici.
     if (etatDiffusion() !== 'diffusion' && etatDiffusion() !== 'connexion') await terminerDiffusion()
+    else calques.poserDiffusionOuverte(false)
   }
+
+  /**
+   * Sélecteur rouvert alors que la lecture locale est déjà coupée (choix annulé dans la liste
+   * d'Apple ou de Chrome). AirPlay : appel direct, dans le geste. Chrome : un choix encore
+   * annulé rend la lecture ici, comme au premier essai.
+   */
+  function rechoisir() {
+    calques.poserDiffusionOuverte(false)
+    if (airplayNatif()) {
+      void diffusion.choisir().catch(() => {})
+      return
+    }
+    if (choixEnCours) return
+    choixEnCours = true
+    void diffusion.choisir().catch(() => {}).then(() => {
+      choixEnCours = false
+      if (etatDiffusion() !== 'diffusion' && etatDiffusion() !== 'connexion') void terminerDiffusion()
+    })
+  }
+  /** Chrome : un sélecteur (ou l'attente des appareils qui le précède) est déjà en cours. */
+  let choixEnCours = false
+
+  /**
+   * Écran de diffusion (navigateur) : où en est le téléviseur. Il a la main quand l'état
+   * passe à « diffusion » ; l'élément suit alors la lecture distante, et sa position qui
+   * avance dit que l'image est sur le téléviseur. Le compteur court pendant ce remplissage
+   * de tampon, le seul moment où rien ne bouge nulle part.
+   */
+  const [diffusionLue, poserDiffusionLue] = createSignal(false)
+  const [attenteDiffusion, poserAttenteDiffusion] = createSignal(0)
+  createEffect(() => {
+    poserDiffusionLue(false)
+    poserAttenteDiffusion(0)
+    if (!diffusionEnCours() || natif || etatDiffusion() !== 'diffusion') return
+    const el = video
+    const debut = Date.now()
+    let depart: number | undefined
+    const suivre = () => {
+      const t = el.currentTime
+      if (!Number.isFinite(t)) return
+      if (depart === undefined) depart = t
+      else if (t > depart + 0.5) poserDiffusionLue(true)
+    }
+    el.addEventListener('timeupdate', suivre)
+    const minuteur = setInterval(() => {
+      if (!untrack(diffusionLue)) poserAttenteDiffusion(Math.round((Date.now() - debut) / 1000))
+    }, 1000)
+    onCleanup(() => {
+      el.removeEventListener('timeupdate', suivre)
+      clearInterval(minuteur)
+    })
+  })
 
   /** Retour à la lecture locale par l'adresse normale (cookie), position conservée (US-41 CA5). */
   async function terminerDiffusion() {
@@ -1493,7 +1558,7 @@ export default function Lecture(props: {
   }
 
   const etatMini = () =>
-    natif?.actif() ? 'Sur le téléviseur' : erreur() ? (erreur()!.couche === 'fournisseur' ? 'Abonnement refusé' : 'Erreur de lecture') : chargement() ? 'Connexion…' : enPause() ? 'En pause' : undefined
+    natif?.actif() || diffusionEnCours() ? 'Sur le téléviseur' : erreur() ? (erreur()!.couche === 'fournisseur' ? 'Abonnement refusé' : 'Erreur de lecture') : chargement() ? 'Connexion…' : enPause() ? 'En pause' : undefined
 
   const horaireEnCours = createMemo(() => {
     const p = zapping.enCours()
@@ -1576,6 +1641,19 @@ export default function Lecture(props: {
             // calques et commandes (qui la suivent dans le document).
             style={{ position: 'absolute', inset: 0 }}
           />
+
+          {/* Diffusion par le navigateur (AirPlay) : dit que le téléviseur a la main ; les
+              commandes, au-dessus, le pilotent. L'app Android a sa télécommande. */}
+          <Show when={diffusionEnCours() && !natif}>
+            <EcranDiffusion
+              titre={props.entree.nom}
+              phase={phaseDiffusion(etatDiffusion(), diffusionLue(), enPause())}
+              attente={attenteDiffusion()}
+              surChoisir={rechoisir}
+              surAnnuler={() => void terminerDiffusion()}
+              surArreter={() => void arreterDiffusion()}
+            />
+          </Show>
 
           <div
             data-role="commandes"

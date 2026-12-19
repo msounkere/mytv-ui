@@ -118,6 +118,19 @@ export function creerDiffusion(video: HTMLVideoElement): Diffusion {
 }
 
 /**
+ * Ce que montre l'ecran de diffusion (navigateur) : `choix` tant qu'aucun appareil n'a la main
+ * (selecteur ouvert, ou referme sans choix), `preparation` tant que la lecture distante
+ * n'avance pas (le televiseur remplit son tampon), puis ce que fait le televiseur.
+ */
+export type PhaseDiffusion = 'choix' | 'preparation' | 'lecture' | 'pause'
+export function phaseDiffusion(etat: EtatDiffusion, lectureAvance: boolean, enPause: boolean): PhaseDiffusion {
+  if (etat === 'connexion') return 'preparation'
+  if (etat !== 'diffusion') return 'choix'
+  if (!lectureAvance) return 'preparation'
+  return enPause ? 'pause' : 'lecture'
+}
+
+/**
  * HLS passe partout en diffusion. En revanche un MP4 EAC3, illisible dans le
  * navigateur, est en general parfaitement decode par le televiseur : diffuser
  * est alors la bonne action a proposer dans le message d erreur « codec ».
